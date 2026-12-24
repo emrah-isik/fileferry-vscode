@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import * as fs from 'fs/promises';
 import { randomBytes } from 'crypto';
-import { CredentialManager } from '../../storage/CredentialManager';
+import { CredentialManager, CredentialDestinationChangedError } from '../../storage/CredentialManager';
 import { ProjectConfigManager } from '../../storage/ProjectConfigManager';
 import { createTransferService } from '../../transferServiceFactory';
 import { toConnectTarget } from '../../connectTarget';
@@ -49,15 +49,23 @@ export class SshCredentialPanel {
     const column = vscode.window.activeTextEditor?.viewColumn ?? vscode.ViewColumn.One;
 
     if (SshCredentialPanel.currentPanel) {
-      SshCredentialPanel.currentPanel.panel.reveal(column);
-      if (options?.selectCredentialId) {
-        // Deliberate switch: the caller (e.g. Deployment Settings' Manage…
-        // link) wants THIS credential in front, even if another is selected.
-        SshCredentialPanel.currentPanel.panel.webview.postMessage({
-          command: 'selectCredential',
-          id: options.selectCredentialId,
-        });
-      }
+      const openPanel = SshCredentialPanel.currentPanel;
+      openPanel.panel.reveal(column);
+      // credentials.json can change without a change event (an edit made
+      // outside FileFerry, R2-1): re-read it on every reveal, so the form and
+      // its "changed outside FileFerry" notice reflect the file as it is now.
+      // The selection message follows the refresh, because selecting is what
+      // redraws the form.
+      void openPanel.pushUpdatedCredentials().then(() => {
+        if (options?.selectCredentialId) {
+          // Deliberate switch: the caller (e.g. Deployment Settings' Manage…
+          // link) wants THIS credential in front, even if another is selected.
+          openPanel.panel.webview.postMessage({
+            command: 'selectCredential',
+            id: options.selectCredentialId,
+          });
+        }
+      });
       return;
     }
 
@@ -113,7 +121,11 @@ export class SshCredentialPanel {
   // Secret fields never reach the webview: getAll() carries none.
   private async pushUpdatedCredentials(): Promise<void> {
     const credentials = await this.deps.credentialManager.getAll();
-    this.panel.webview.postMessage({ command: 'credentialsUpdated', credentials });
+    this.panel.webview.postMessage({
+      command: 'credentialsUpdated',
+      credentials,
+      destinationChanges: await this.deps.credentialManager.getDestinationChanges(),
+    });
   }
 
   private async dispatchMessage(msg: SshCredentialMessage): Promise<void> {
@@ -154,6 +166,10 @@ export class SshCredentialPanel {
     this.panel.webview.postMessage({
       command: 'init',
       credentials,
+      // R2-1: credentials whose host, port or user in credentials.json no
+      // longer match what their secret was saved for, with the saved values.
+      // The form shows a notice; saving the credential confirms the new ones.
+      destinationChanges: await this.deps.credentialManager.getDestinationChanges(),
       // Preselects the credential the opener asked for (Manage… from a
       // server's credential dropdown); the webview falls back to the first.
       ...(this.initialSelectedCredentialId ? { selectedId: this.initialSelectedCredentialId } : {}),
@@ -212,7 +228,11 @@ export class SshCredentialPanel {
       }
     }
 
-    this.panel.webview.postMessage({ command: 'credentialSaved', credential: saved });
+    this.panel.webview.postMessage({
+      command: 'credentialSaved',
+      credential: saved,
+      destinationChanges: await this.deps.credentialManager.getDestinationChanges(),
+    });
     if (saved.useSshConfig) {
       this.postSshConfigSummary(saved);
     }
@@ -294,7 +314,14 @@ export class SshCredentialPanel {
         const stored = await this.deps.credentialManager.getWithSecret(credential.id);
         if (resolvedPassword === undefined) resolvedPassword = stored.password;
         if (resolvedPassphrase === undefined) resolvedPassphrase = stored.passphrase;
-      } catch {
+      } catch (err: unknown) {
+        // R2-1: the stored secret is withheld because the credential was
+        // changed outside FileFerry. Say so here; a test that went on without
+        // the secret would only report a misleading authentication failure.
+        if (err instanceof CredentialDestinationChangedError) {
+          this.panel.webview.postMessage({ command: 'testResult', success: false, message: err.message });
+          return;
+        }
         // Credential not yet saved — proceed with whatever was typed
       }
     }

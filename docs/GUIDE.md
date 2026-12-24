@@ -55,6 +55,8 @@ Prompts only appear for connections you start yourself (a deploy, **Test Connect
 
 Passwords and passphrases are stored in your OS keychain (macOS Keychain / Windows Credential Manager / Linux libsecret). They are never written to disk or included in project files.
 
+**A stored password only goes to the server you saved it for.** FileFerry remembers, in the keychain next to the secret, the host, port and user a credential was saved with. If those are later changed anywhere other than this screen (for example by editing FileFerry's `credentials.json` storage file by hand, or by another program), FileFerry does not use the stored password or passphrase: the connection fails with a message naming the saved and the current destination, and a warning offers **Open SSH Credentials**. The credential then shows a notice with both values. Check the details, correct them if you did not make the change, and click **Save**; saving confirms the destination and the stored secret is used again, with no need to retype it. Changing host, port or user in this screen is always fine. Credentials without a stored secret (SSH agent, a key without passphrase) are not affected.
+
 #### Using your `~/.ssh/config` (SFTP only)
 
 If you already have a working entry in `~/.ssh/config`, you can point a credential at it instead of re-typing the host, port, user, and key:

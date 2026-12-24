@@ -17,6 +17,9 @@ let state = {
   // the selection changes so drafts never leak between credentials. Ids are
   // stored, names are display-only.
   draftJumpHosts: null,
+  // R2-1: credential id → the destination its secret was saved for, for
+  // credentials whose entry was changed outside FileFerry. Empty normally.
+  destinationChanges: {},
 };
 
 // ─── Boot ─────────────────────────────────────────────────────────────────────
@@ -29,6 +32,7 @@ window.addEventListener('message', ({ data: msg }) => {
   switch (msg.command) {
     case 'init':
       state.credentials = msg.credentials || [];
+      state.destinationChanges = msg.destinationChanges || {};
       if (msg.selectedId && state.credentials.some(c => c.id === msg.selectedId)) {
         // The opener asked for a specific credential (Manage… from a
         // server's credential dropdown).
@@ -45,6 +49,7 @@ window.addEventListener('message', ({ data: msg }) => {
       // list only; the detail form (and any edit in progress) is left alone
       // unless the credential it shows is gone.
       state.credentials = msg.credentials || [];
+      state.destinationChanges = msg.destinationChanges || {};
       if (!state.editingNew && state.selectedId && !state.credentials.some(c => c.id === state.selectedId)) {
         state.selectedId = state.credentials[0]?.id ?? null;
         state.draftJumpHosts = null;
@@ -66,6 +71,7 @@ window.addEventListener('message', ({ data: msg }) => {
 
     case 'credentialSaved':
       upsert(msg.credential);
+      state.destinationChanges = msg.destinationChanges || {};
       state.selectedId = msg.credential.id;
       state.editingNew = false;
       state.testStatus = null;
@@ -214,6 +220,7 @@ function renderDetail() {
 
   el.innerHTML = `
     <div class="detail-form">
+      ${renderDestinationChangeNotice(cred)}
       <div class="form-group">
         <label for="f-name">Name</label>
         <input id="f-name" type="text" value="${escapeHtml(cred.name)}" placeholder="e.g. Production Server">
@@ -328,6 +335,27 @@ function renderDetail() {
   document.getElementById('btn-delete')?.addEventListener('click', () => {
     vscode.postMessage({ command: 'deleteCredential', id: cred.id });
   });
+}
+
+// R2-1: shown when this credential's host, port or user in credentials.json
+// no longer match what its stored secret was saved for. Saving the form
+// records the values shown as the confirmed destination.
+function describeDestination(destination) {
+  const address = `${destination.username}@${destination.host}:${destination.port}`;
+  return destination.useSshConfig ? `${address} (ssh config alias)` : address;
+}
+
+function renderDestinationChangeNotice(cred) {
+  const saved = cred.id ? state.destinationChanges[cred.id] : undefined;
+  if (!saved) return '';
+  const current = { host: cred.host, port: cred.port || 22, username: cred.username, useSshConfig: !!cred.useSshConfig };
+  return `
+      <div class="destination-change-notice" role="alert">
+        <strong>These connection details were changed outside FileFerry.</strong>
+        <div>Saved for: <code>${escapeHtml(describeDestination(saved))}</code></div>
+        <div>Now: <code>${escapeHtml(describeDestination(current))}</code></div>
+        <div class="notice-action">The stored password or passphrase is not used until you confirm. If the details below are correct, click Save. If you did not make this change, restore the saved values first, then click Save.</div>
+      </div>`;
 }
 
 function renderAuthFields(authMethod) {
