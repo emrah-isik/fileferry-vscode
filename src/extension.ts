@@ -147,9 +147,15 @@ export function activate(context: vscode.ExtensionContext): void {
     createClient: () => new Ssh2Client(),
     log: sshLog,
   });
+  // R2-1: trusted host keys live in SecretStorage. Copy the hosts an older
+  // version trusted now, at upgrade time, not at the first connect.
+  const hostKeyManager = new HostKeyManager(context.globalStorageUri.fsPath, context.secrets);
+  hostKeyManager.migrateKnownHosts().catch(err => {
+    output.appendLine(`[warn] Could not migrate trusted host keys: ${err instanceof Error ? err.message : String(err)}`);
+  });
   connectProviderRegistry.set({
     keyboardInteractive: new VscodeKeyboardInteractiveProvider(),
-    hostKey: new VscodeHostKeyProvider(new HostKeyManager(context.globalStorageUri.fsPath), sshLog),
+    hostKey: new VscodeHostKeyProvider(hostKeyManager, sshLog),
     jumpHosts: {
       pool: jumpHostPool,
       resolveCredential: async (id) => {
