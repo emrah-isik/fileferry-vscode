@@ -56,7 +56,7 @@ export async function moveRemoteItem(
   const destination = await pickRemoteDirectory(
     connection,
     getCurrentPath() ?? connection.getRootPath(),
-    isMultiTarget ? `Move ${dedupedTargets.length} items to` : `Move ${dedupedTargets[0].entry.name} to`
+    isMultiTarget ? `Move ${dedupedTargets.length} items to` : `Move ${dedupedTargets[0].entry.remotePath} to`
   );
   if (destination === undefined) {
     return; // cancelled

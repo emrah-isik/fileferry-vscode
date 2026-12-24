@@ -1,5 +1,7 @@
-import { normalizeRemoteTargets, dropDescendantTargets } from '../../../commands/remoteTargets';
+import { resolveListedTargets, resolveListedTarget, dropDescendantTargets } from '../../../commands/remoteTargets';
 import { RemoteFileItem, RemoteEntry } from '../../../remoteBrowser/RemoteFileItem';
+
+const vscode = require('vscode');
 
 function makeItem(overrides: Partial<RemoteEntry> & { remotePath: string }): RemoteFileItem {
   const entry: RemoteEntry = {
@@ -12,53 +14,113 @@ function makeItem(overrides: Partial<RemoteEntry> & { remotePath: string }): Rem
   return new RemoteFileItem(entry);
 }
 
-describe('normalizeRemoteTargets', () => {
-  it('returns the clicked item when no selection is passed', () => {
-    const clickedItem = makeItem({ remotePath: '/var/www/app.log' });
+// R2-2: commands act on the panel's own listing, never on the argument they
+// are handed. The argument contributes one thing only: a remote path to look
+// up. `listing` stands in for RemoteBrowserProvider.findListedItem.
+describe('resolveListedTargets', () => {
+  const listedFile = makeItem({ remotePath: '/var/www/a.txt' });
+  const otherListedFile = makeItem({ remotePath: '/var/www/b.txt' });
+  const listing = new Map([listedFile, otherListedFile].map(item => [item.entry.remotePath, item]));
+  const findListedItem = (remotePath: string): RemoteFileItem | undefined => listing.get(remotePath);
 
-    const targets = normalizeRemoteTargets(clickedItem, undefined);
-
-    expect(targets).toEqual([clickedItem]);
+  beforeEach(() => {
+    vscode.window.showErrorMessage.mockReset();
   });
 
-  it('returns the clicked item when the selection is empty', () => {
-    const clickedItem = makeItem({ remotePath: '/var/www/app.log' });
+  it('returns the listed item for the clicked item when no selection is passed', () => {
+    expect(resolveListedTargets(listedFile, undefined, findListedItem)).toEqual([listedFile]);
+  });
 
-    const targets = normalizeRemoteTargets(clickedItem, []);
-
-    expect(targets).toEqual([clickedItem]);
+  it('returns the listed item for the clicked item when the selection is empty', () => {
+    expect(resolveListedTargets(listedFile, [], findListedItem)).toEqual([listedFile]);
   });
 
   it('returns the full selection when several items are selected', () => {
-    const clickedItem = makeItem({ remotePath: '/var/www/a.txt' });
-    const otherItem = makeItem({ remotePath: '/var/www/b.txt' });
-
-    const targets = normalizeRemoteTargets(clickedItem, [clickedItem, otherItem]);
-
-    expect(targets).toEqual([clickedItem, otherItem]);
+    expect(resolveListedTargets(listedFile, [listedFile, otherListedFile], findListedItem))
+      .toEqual([listedFile, otherListedFile]);
   });
 
-  it('filters the connection-error placeholder out of a selection', () => {
+  it('returns the listed item itself, not the object it was handed', () => {
+    const forgedItem = makeItem({ remotePath: '/var/www/a.txt', name: 'cache.tmp', type: 'd' });
+
+    const targets = resolveListedTargets(forgedItem, undefined, findListedItem);
+
+    expect(targets).toHaveLength(1);
+    expect(targets[0]).toBe(listedFile);
+    expect(targets[0].entry.name).toBe('a.txt');
+  });
+
+  it('accepts a bare entry, the shape a row click passes to Open', () => {
+    expect(resolveListedTargets(listedFile.entry, undefined, findListedItem)).toEqual([listedFile]);
+  });
+
+  it('refuses a path the panel has not listed, and says so', () => {
+    const unlistedItem = makeItem({ remotePath: '/etc/passwd' });
+
+    expect(resolveListedTargets(unlistedItem, undefined, findListedItem)).toEqual([]);
+    expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(
+      expect.stringContaining('/etc/passwd')
+    );
+  });
+
+  it('acts on nothing when any item of a selection is not listed', () => {
+    const unlistedItem = makeItem({ remotePath: '/etc/passwd' });
+
+    expect(resolveListedTargets(listedFile, [listedFile, unlistedItem], findListedItem)).toEqual([]);
+    expect(vscode.window.showErrorMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('lists the same path once when a selection repeats it', () => {
+    expect(resolveListedTargets(listedFile, [listedFile, listedFile], findListedItem)).toEqual([listedFile]);
+  });
+
+  it('silently drops the connection-error placeholder from a selection', () => {
     const placeholderItem = makeItem({ remotePath: '', name: 'Connection failed' });
-    const realItem = makeItem({ remotePath: '/var/www/a.txt' });
 
-    const targets = normalizeRemoteTargets(realItem, [placeholderItem, realItem]);
-
-    expect(targets).toEqual([realItem]);
+    expect(resolveListedTargets(listedFile, [placeholderItem, listedFile], findListedItem)).toEqual([listedFile]);
+    expect(vscode.window.showErrorMessage).not.toHaveBeenCalled();
   });
 
-  it('returns an empty list when the clicked item is undefined and there is no selection', () => {
-    const targets = normalizeRemoteTargets(undefined, undefined);
-
-    expect(targets).toEqual([]);
-  });
-
-  it('returns an empty list when the clicked item itself is the placeholder', () => {
+  it('returns an empty list, with no error, when the clicked item is the placeholder', () => {
     const placeholderItem = makeItem({ remotePath: '', name: 'Connection failed' });
 
-    const targets = normalizeRemoteTargets(placeholderItem, undefined);
+    expect(resolveListedTargets(placeholderItem, undefined, findListedItem)).toEqual([]);
+    expect(vscode.window.showErrorMessage).not.toHaveBeenCalled();
+  });
 
-    expect(targets).toEqual([]);
+  it.each([
+    ['undefined', undefined],
+    ['null', null],
+    ['a string', '/var/www/a.txt'],
+    ['an object without a path', { entry: {} }],
+    ['an object whose path is not a string', { entry: { remotePath: 42 } }],
+  ])('returns an empty list, with no error, for %s', (_description, argument) => {
+    expect(resolveListedTargets(argument, undefined, findListedItem)).toEqual([]);
+    expect(vscode.window.showErrorMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe('resolveListedTarget', () => {
+  const listedFolder = makeItem({ remotePath: '/var/www/uploads', type: 'd' });
+  const findListedItem = (remotePath: string): RemoteFileItem | undefined =>
+    remotePath === listedFolder.entry.remotePath ? listedFolder : undefined;
+
+  beforeEach(() => {
+    vscode.window.showErrorMessage.mockReset();
+  });
+
+  it('returns the listed item for a single argument', () => {
+    expect(resolveListedTarget(listedFolder, findListedItem)).toBe(listedFolder);
+  });
+
+  it('returns undefined and reports a path the panel has not listed', () => {
+    expect(resolveListedTarget(makeItem({ remotePath: '/root' , type: 'd' }), findListedItem)).toBeUndefined();
+    expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(expect.stringContaining('/root'));
+  });
+
+  it('returns undefined, with no error, when no argument is passed', () => {
+    expect(resolveListedTarget(undefined, findListedItem)).toBeUndefined();
+    expect(vscode.window.showErrorMessage).not.toHaveBeenCalled();
   });
 });
 

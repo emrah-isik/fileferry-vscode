@@ -30,6 +30,17 @@ export class RemoteBrowserProvider implements vscode.TreeDataProvider<RemoteFile
   // never prompt (18a-1b), and an unverified host shows the "Host not
   // verified" placeholder instead.
   private interactiveRenderPending = false;
+  // Every real row the panel has rendered on the current server, by remote
+  // path (R2-2). Commands look their targets up here instead of trusting the
+  // argument they are handed, so what a prompt names and what the command
+  // acts on are always an entry this provider built from a server listing.
+  // Replaced folder by folder as each is listed again; never holds a
+  // placeholder row. Entries under a collapsed or vanished folder can outlive
+  // it: they are paths this server did list, and the server has the last word
+  // when a command acts on one.
+  private readonly listedItems = new Map<string, RemoteFileItem>();
+  private readonly listedPathsByParent = new Map<string, string[]>();
+  private listedServerId: string | null = null;
 
   private readonly _onDidChangeTreeData = new vscode.EventEmitter<RemoteFileItem | undefined | void>();
   readonly onDidChangeTreeData = this._onDidChangeTreeData.event;
@@ -106,6 +117,7 @@ export class RemoteBrowserProvider implements vscode.TreeDataProvider<RemoteFile
     } catch (err: unknown) {
       if (!element) {
         this.currentPath = null;
+        this.forgetListedItems();
         this._onDidChangePath.fire('');
         if (err instanceof InteractionRequiredError) {
           return [this.createNotVerifiedItem()];
@@ -119,12 +131,39 @@ export class RemoteBrowserProvider implements vscode.TreeDataProvider<RemoteFile
     return this.currentPath;
   }
 
+  /** The row this panel rendered for a remote path, or undefined if it never listed it. */
+  findListedItem(remotePath: string): RemoteFileItem | undefined {
+    return this.listedItems.get(remotePath);
+  }
+
+  private rememberListing(parentPath: string, items: RemoteFileItem[]): void {
+    const serverId = this.connection.getCurrentServerId();
+    if (serverId !== this.listedServerId) {
+      this.forgetListedItems();
+      this.listedServerId = serverId;
+    }
+    for (const previousPath of this.listedPathsByParent.get(parentPath) ?? []) {
+      this.listedItems.delete(previousPath);
+    }
+    for (const item of items) {
+      this.listedItems.set(item.entry.remotePath, item);
+    }
+    this.listedPathsByParent.set(parentPath, items.map(item => item.entry.remotePath));
+  }
+
+  private forgetListedItems(): void {
+    this.listedItems.clear();
+    this.listedPathsByParent.clear();
+    this.listedServerId = null;
+  }
+
   refresh(): void {
     this._onDidChangeTreeData.fire();
   }
 
   async suspend(): Promise<void> {
     this.suspended = true;
+    this.forgetListedItems();
     await this.connection.disconnect();
     this.refresh();
   }
@@ -173,6 +212,8 @@ export class RemoteBrowserProvider implements vscode.TreeDataProvider<RemoteFile
       }
       return new RemoteFileItem(remoteEntry);
     });
+
+    this.rememberListing(parentPath, items);
 
     // Sort: directories (and symlinked dirs) first, then alphabetical
     return items.sort((a, b) => {

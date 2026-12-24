@@ -40,7 +40,7 @@ export async function renameRemoteItem(
   // Directories have no extension concept — select the whole name.
   const extension = entry.type === 'd' ? '' : path.posix.extname(entry.name);
   const rawName = await vscode.window.showInputBox({
-    prompt: `Rename ${entry.name}`,
+    prompt: `Rename ${entry.remotePath}`,
     value: entry.name,
     valueSelection: [0, entry.name.length - extension.length],
     validateInput: validateRemoteEntryName,

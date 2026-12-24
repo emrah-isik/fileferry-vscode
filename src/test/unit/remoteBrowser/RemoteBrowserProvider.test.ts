@@ -37,6 +37,102 @@ describe('RemoteBrowserProvider', () => {
     });
   });
 
+  // R2-2: the provider remembers what it listed, so commands can take their
+  // targets from the panel instead of trusting the argument they are handed.
+  describe('listed items (findListedItem)', () => {
+    const fileEntry = (name: string) => ({ name, type: '-', size: 10, modifyTime: 0 });
+    const folderEntry = (name: string) => ({ name, type: 'd', size: 0, modifyTime: 0 });
+
+    it('returns the very item it rendered for a listed path', async () => {
+      mockConnection.listDirectory.mockResolvedValue([fileEntry('index.php')]);
+
+      const [renderedItem] = await provider.getChildren();
+
+      expect(provider.findListedItem('/var/www/index.php')).toBe(renderedItem);
+    });
+
+    it('knows nothing before the first listing', () => {
+      expect(provider.findListedItem('/var/www/index.php')).toBeUndefined();
+    });
+
+    it('returns undefined for a path it never listed', async () => {
+      mockConnection.listDirectory.mockResolvedValue([fileEntry('index.php')]);
+      await provider.getChildren();
+
+      expect(provider.findListedItem('/etc/passwd')).toBeUndefined();
+    });
+
+    it('includes the items of an expanded folder', async () => {
+      mockConnection.listDirectory.mockResolvedValueOnce([folderEntry('uploads')]);
+      const [folderItem] = await provider.getChildren();
+      mockConnection.listDirectory.mockResolvedValueOnce([fileEntry('photo.jpg')]);
+      const [childItem] = await provider.getChildren(folderItem);
+
+      expect(provider.findListedItem('/var/www/uploads/photo.jpg')).toBe(childItem);
+      expect(provider.findListedItem('/var/www/uploads')).toBe(folderItem);
+    });
+
+    it('forgets an item that is gone when its folder is listed again', async () => {
+      mockConnection.listDirectory.mockResolvedValueOnce([fileEntry('old.txt'), fileEntry('kept.txt')]);
+      await provider.getChildren();
+      mockConnection.listDirectory.mockResolvedValueOnce([fileEntry('kept.txt')]);
+      await provider.getChildren();
+
+      expect(provider.findListedItem('/var/www/old.txt')).toBeUndefined();
+      expect(provider.findListedItem('/var/www/kept.txt')).toBeDefined();
+    });
+
+    it('keeps an expanded folder\'s items when only the root is listed again', async () => {
+      mockConnection.listDirectory.mockResolvedValueOnce([folderEntry('uploads')]);
+      const [folderItem] = await provider.getChildren();
+      mockConnection.listDirectory.mockResolvedValueOnce([fileEntry('photo.jpg')]);
+      await provider.getChildren(folderItem);
+      mockConnection.listDirectory.mockResolvedValueOnce([folderEntry('uploads')]);
+      await provider.getChildren();
+
+      expect(provider.findListedItem('/var/www/uploads/photo.jpg')).toBeDefined();
+    });
+
+    it('never lists a placeholder row', async () => {
+      mockConnection.ensureConnected.mockRejectedValueOnce(new Error('Connection refused'));
+
+      await provider.getChildren();
+
+      expect(provider.findListedItem('')).toBeUndefined();
+    });
+
+    it('forgets everything when the panel moves to another server', async () => {
+      mockConnection.listDirectory.mockResolvedValue([fileEntry('index.php')]);
+      await provider.getChildren();
+
+      mockConnection.getCurrentServerId.mockReturnValue('server-b');
+      mockConnection.listDirectory.mockResolvedValue([fileEntry('other.php')]);
+      await provider.getChildren();
+
+      expect(provider.findListedItem('/var/www/index.php')).toBeUndefined();
+      expect(provider.findListedItem('/var/www/other.php')).toBeDefined();
+      mockConnection.getCurrentServerId.mockReturnValue('server-a');
+    });
+
+    it('forgets everything on an explicit disconnect', async () => {
+      mockConnection.listDirectory.mockResolvedValue([fileEntry('index.php')]);
+      await provider.getChildren();
+
+      await provider.suspend();
+
+      expect(provider.findListedItem('/var/www/index.php')).toBeUndefined();
+    });
+
+    it('forgets everything when the root listing fails', async () => {
+      mockConnection.listDirectory.mockResolvedValueOnce([fileEntry('index.php')]);
+      await provider.getChildren();
+      mockConnection.ensureConnected.mockRejectedValueOnce(new Error('Connection refused'));
+      await provider.getChildren();
+
+      expect(provider.findListedItem('/var/www/index.php')).toBeUndefined();
+    });
+  });
+
   describe('render interactivity (18a-1b)', () => {
     // A root render with no preceding gesture is a background connect: it
     // must never prompt. resume() (refresh command, placeholder click, set

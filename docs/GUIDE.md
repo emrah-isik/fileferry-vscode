@@ -426,7 +426,7 @@ Right-click a folder for **New File…** / **New Folder…**, or use the panel m
 
 ### Rename
 
-**Rename…** on any file or folder. The input is prefilled with the current name; for files only the stem is selected, so typing replaces the name and keeps the extension. Renaming to the unchanged name is a silent no-op.
+**Rename…** on any file or folder. The input is prefilled with the current name; for files only the stem is selected, so typing replaces the name and keeps the extension. Renaming to the unchanged name is a silent no-op. The prompt shows the item's full remote path; the same holds for the Duplicate, Move and Change Permissions prompts on a single item.
 
 ### Duplicate
 
@@ -434,7 +434,7 @@ Right-click a folder for **New File…** / **New Folder…**, or use the panel m
 
 - A single file prefills `<stem> copy<ext>` (`index.php` → `index copy.php`); a folder prefills `<name> copy`.
 - A multi-selection never prompts: copies are auto-named `copy`, `copy 2` … `copy 9`, then skipped and reported when every name is taken.
-- **Folder duplicates confirm with real numbers**: the tree is scanned first and the confirmation shows the exact file count and size, e.g. *"Duplicate 'assets' → 'assets copy', 214 files, 132 MB (3 symlinks skipped)?"*. Empty subfolders are recreated; symlinks are never copied but are counted and named.
+- **Folder duplicates confirm with real numbers**: the tree is scanned first and the confirmation shows the exact file count and size, e.g. *"Duplicate '/var/www/assets' → 'assets copy', 214 files, 132 MB (3 symlinks skipped)?"*. Empty subfolders are recreated; symlinks are never copied but are counted and named.
 - A scan error **aborts before anything is written**: you never get a silently partial copy. Cancelling mid-copy stops at the next file and reports what was copied and what remains; nothing is rolled back.
 - Copies move bytes, so each copied file logs to history under **Remote Duplicate**.
 
@@ -504,9 +504,9 @@ When you delete a file locally, it appears as deleted in the Source Control pane
 
 ### Deleting from the Remote File Browser
 
-Right-click a file or folder in the Remote File Browser and choose **Delete from Server**. A confirmation prompt always appears before deletion.
+Right-click a file or folder in the Remote File Browser and choose **Delete from Server**. A confirmation prompt always appears before deletion, and it names the full remote path of what will be deleted, not just the file name.
 
-While the delete runs, a progress notification (*Deleting "name"...* or *Deleting 3 items...*) shows the item currently being removed; it closes by itself when the delete finishes. With a multi-selection, one confirmation names the exact count ("Delete 3 items from the server?"), deletes run sequentially, and failures are aggregated into a single message. A selection containing both a folder and files inside it is deduplicated first: the folder delete covers its children, and the count stays honest.
+While the delete runs, a progress notification (*Deleting "name"...* or *Deleting 3 items...*) shows the item currently being removed; it closes by itself when the delete finishes. With a multi-selection, one confirmation names the exact count ("Delete 3 items from the server?") and lists the remote path of each item (the first ten, then a count), deletes run sequentially, and failures are aggregated into a single message. A selection containing both a folder and files inside it is deduplicated first: the folder delete covers its children, and the count stays honest.
 
 ---
 

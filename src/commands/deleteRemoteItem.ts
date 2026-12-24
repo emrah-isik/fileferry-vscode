@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { RemoteFileItem } from '../remoteBrowser/RemoteFileItem';
 import { RemoteBrowserConnection } from '../remoteBrowser/RemoteBrowserConnection';
-import { dropDescendantTargets } from './remoteTargets';
+import { dropDescendantTargets, describeRemotePaths } from './remoteTargets';
 
 export async function deleteRemoteItem(
   targets: RemoteFileItem[],
@@ -16,19 +16,25 @@ export async function deleteRemoteItem(
     return;
   }
 
+  // The confirmation names the full remote path of everything it deletes
+  // (R2-2): a bare file name does not say which "index.php" is about to go.
   let confirmationMessage = `Delete ${dedupedTargets.length} items from the server?`;
+  let confirmationDetail: string | undefined = describeRemotePaths(
+    dedupedTargets.map(target => target.entry.remotePath)
+  );
   let progressTitle = `Deleting ${dedupedTargets.length} items...`;
 
   if (dedupedTargets.length === 1) {
     const { entry } = dedupedTargets[0];
-    const label = entry.type === 'd' ? `folder "${entry.name}"` : `file "${entry.name}"`;
+    const label = entry.type === 'd' ? `folder "${entry.remotePath}"` : `file "${entry.remotePath}"`;
     progressTitle = `Deleting "${entry.name}"...`;
     confirmationMessage = `Are you sure you want to delete ${label} from the server?`;
+    confirmationDetail = undefined;
   }
 
   const confirmed = await vscode.window.showWarningMessage(
     confirmationMessage,
-    { modal: true },
+    { modal: true, ...(confirmationDetail !== undefined ? { detail: confirmationDetail } : {}) },
     'Delete'
   );
 
