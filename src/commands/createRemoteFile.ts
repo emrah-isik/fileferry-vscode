@@ -1,7 +1,5 @@
 import * as vscode from 'vscode';
-import * as path from 'path';
-import * as os from 'os';
-import * as fs from 'fs/promises';
+import { privateTempDirectory } from '../services/PrivateTempDirectory';
 import * as crypto from 'crypto';
 import { RemoteEntry } from '../remoteBrowser/RemoteFileItem';
 import { RemoteBrowserConnection } from '../remoteBrowser/RemoteBrowserConnection';
@@ -13,7 +11,6 @@ import { UploadHistoryEntry } from '../models/UploadHistoryEntry';
 import { validateRemoteEntryName } from '../utils/validation';
 import { openRemoteFile } from './openRemoteFile';
 
-const TEMP_DIR = path.join(os.tmpdir(), 'fileferry-browse');
 
 export interface CreateRemoteFileDependencies {
   connection: RemoteBrowserConnection;
@@ -89,11 +86,12 @@ export async function createRemoteFile(
   }
 
   const hash = crypto.createHash('md5').update(remotePath).digest('hex').slice(0, 8);
-  const tempPath = path.join(TEMP_DIR, `${name}.create.${hash}`);
+  // Resolved before the try so the history rows below can name it; if the
+  // private folder cannot be created the failure is reported like any other.
+  let tempPath = `${name}.create.${hash}`;
 
   try {
-    await fs.mkdir(TEMP_DIR, { recursive: true });
-    await fs.writeFile(tempPath, '');
+    tempPath = await privateTempDirectory.write('browse', tempPath, '');
     await vscode.window.withProgress(
       {
         location: vscode.ProgressLocation.Notification,
@@ -107,11 +105,7 @@ export async function createRemoteFile(
     vscode.window.showErrorMessage(`FileFerry: Failed to create ${name} — ${message}`);
     return;
   } finally {
-    try {
-      await fs.unlink(tempPath);
-    } catch {
-      // best effort — a stray zero-byte temp is harmless
-    }
+    await privateTempDirectory.remove(tempPath);
   }
 
   await logHistory(config, serverName, tempPath, remotePath, output, 'success');

@@ -1,7 +1,6 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
-import * as os from 'os';
-import * as fs from 'fs/promises';
+import { privateTempDirectory } from '../services/PrivateTempDirectory';
 import * as crypto from 'crypto';
 import { RemoteFileItem, RemoteEntry, formatSize } from '../remoteBrowser/RemoteFileItem';
 import { RemoteBrowserConnection } from '../remoteBrowser/RemoteBrowserConnection';
@@ -12,7 +11,6 @@ import { UploadHistoryEntry } from '../models/UploadHistoryEntry';
 import { validateRemoteEntryName } from '../utils/validation';
 import { walkRemoteTreeStrict, RemoteTreeSnapshot } from '../services/StrictRemoteTreeWalker';
 
-const TEMP_DIR = path.join(os.tmpdir(), 'fileferry-browse');
 
 // L4: auto-naming in multi mode tries "<stem> copy", then "copy 2".."copy 9",
 // then gives up and skips the item — never prompts, never overwrites.
@@ -544,22 +542,17 @@ async function transferRemoteFile(
   connection: RemoteBrowserConnection
 ): Promise<{ tempPath: string; error?: string }> {
   const hash = crypto.createHash('md5').update(sourceRemotePath).digest('hex').slice(0, 8);
-  const tempPath = path.join(TEMP_DIR, `${sourceName}.duplicate.${hash}`);
+  let tempPath = `${sourceName}.duplicate.${hash}`;
 
   try {
     const content = await connection.downloadFile(sourceRemotePath);
-    await fs.mkdir(TEMP_DIR, { recursive: true });
-    await fs.writeFile(tempPath, content);
+    tempPath = await privateTempDirectory.write('browse', tempPath, content);
     await connection.uploadFile(tempPath, destinationPath);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     return { tempPath, error: message };
   } finally {
-    try {
-      await fs.unlink(tempPath);
-    } catch {
-      // best effort — a stray temp copy is harmless
-    }
+    await privateTempDirectory.remove(tempPath);
   }
   return { tempPath };
 }

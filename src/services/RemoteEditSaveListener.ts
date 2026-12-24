@@ -4,6 +4,7 @@ import * as fs from 'fs/promises';
 import * as crypto from 'crypto';
 import { RemoteBrowserConnection } from '../remoteBrowser/RemoteBrowserConnection';
 import { RemoteEditSession, RemoteEditSessionRegistry } from './RemoteEditSessionRegistry';
+import { privateTempDirectory } from './PrivateTempDirectory';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
 import { ProjectConfig } from '../models/ProjectConfig';
 import { UploadHistoryService } from './UploadHistoryService';
@@ -23,6 +24,15 @@ interface ConflictCheckResult {
   outcome: 'proceed' | 'cancelled' | 'diff-shown';
   remoteExists: boolean;
   remoteBytes?: Buffer; // downloaded during the check — reused for backup/diff
+}
+
+// True while some editor tab (plain, or either side of a diff) shows the file.
+function isShownInATab(uri: vscode.Uri): boolean {
+  const tabGroups = vscode.window.tabGroups?.all ?? [];
+  return tabGroups.some(tabGroup => tabGroup.tabs.some(tab => {
+    const input = tab.input as { uri?: vscode.Uri; original?: vscode.Uri; modified?: vscode.Uri } | undefined;
+    return [input?.uri, input?.original, input?.modified].some(shownUri => shownUri?.fsPath === uri.fsPath);
+  }));
 }
 
 // Uploads a save in an editor opened from the Remote Files panel back to the
@@ -51,10 +61,24 @@ export class RemoteEditSaveListener {
     const saveSubscription = vscode.workspace.onDidSaveTextDocument(
       document => this.handleSave(document)
     );
-    // The on-disk temp survives (recovery path); only the mapping is dropped.
-    const closeSubscription = vscode.workspace.onDidCloseTextDocument(
-      document => this.dependencies.registry.unregister(document.uri.fsPath)
-    );
+    // The mapping is dropped, and the temporary copy with it (R2-4): a copy
+    // of a remote file must not outlive its editor. Two exceptions. A copy
+    // whose last save did not reach the server is the only place the edits
+    // exist, so it is kept (see handleSave). And VS Code also fires this
+    // event when a document's language mode changes while its tab stays
+    // open: a file still shown in a tab keeps its copy and its mapping.
+    // Dropping the mapping there would leave an open editor whose saves
+    // upload nothing and say nothing, and whose copy, never marked as kept,
+    // would go with the tab, taking the edits with it.
+    const closeSubscription = vscode.workspace.onDidCloseTextDocument(document => {
+      if (isShownInATab(document.uri)) {
+        return;
+      }
+      this.dependencies.registry.unregister(document.uri.fsPath);
+      if (privateTempDirectory.contains(document.uri.fsPath)) {
+        void privateTempDirectory.remove(document.uri.fsPath);
+      }
+    });
     return {
       dispose: () => {
         willSaveSubscription.dispose();
@@ -72,6 +96,11 @@ export class RemoteEditSaveListener {
     if (!session) {
       return; // not opened from the Remote Files panel
     }
+
+    // From this save until an upload succeeds, the temporary file is the only
+    // copy of these edits ("Your edits are saved locally at ..."): it must
+    // survive closing the editor and closing the window.
+    privateTempDirectory.keep(document.uri.fsPath);
 
     // Only a Manual save is a user gesture; files.autoSave saves (AfterDelay,
     // FocusOut) are background triggers whose connects must never prompt
@@ -177,6 +206,9 @@ export class RemoteEditSaveListener {
       await this.logHistory(config, session, serverName, document, 'failed', message);
       throw err; // handleSave shows the visible error
     }
+
+    // The server has the bytes now: an ordinary temporary copy again.
+    privateTempDirectory.release(document.uri.fsPath);
 
     await this.refreshSessionBaseline(document, session);
     vscode.window.setStatusBarMessage(`$(check) Uploaded ${fileName} → ${serverName}`, 3000);

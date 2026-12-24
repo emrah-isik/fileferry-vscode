@@ -72,7 +72,7 @@ describe('DiffService', () => {
       const content = Buffer.from('<?php echo "hello"; ?>');
       mockSftpService.get.mockResolvedValue(content);
       const tempPath = await service.downloadRemoteFile(server, {}, '/var/www/index.php');
-      expect(fs.writeFile).toHaveBeenCalledWith(tempPath, content);
+      expect(fs.writeFile).toHaveBeenCalledWith(tempPath, content, { mode: 0o600 });
     });
 
     it('always disconnects even if download fails', async () => {

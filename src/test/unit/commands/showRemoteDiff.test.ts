@@ -5,6 +5,8 @@ jest.mock('../../../path/PathResolver');
 jest.mock('../../../diffService');
 jest.mock('fs/promises', () => ({
   readFile: jest.fn(),
+  mkdtemp: jest.fn().mockResolvedValue('/tmp/fileferry-test'),
+  mkdir: jest.fn().mockResolvedValue(undefined),
 }));
 
 import * as fs from 'fs/promises';

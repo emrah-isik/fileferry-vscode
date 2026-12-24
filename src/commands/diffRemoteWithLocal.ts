@@ -1,6 +1,5 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
-import * as os from 'os';
 import * as fs from 'fs/promises';
 import * as crypto from 'crypto';
 import { RemoteEntry } from '../remoteBrowser/RemoteFileItem';
@@ -8,14 +7,13 @@ import { RemoteBrowserConnection } from '../remoteBrowser/RemoteBrowserConnectio
 import { PathResolver } from '../path/PathResolver';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
 import { compareFileContents } from '../utils/compareFileContents';
+import { privateTempDirectory } from '../services/PrivateTempDirectory';
 
-const TEMP_DIR = path.join(os.tmpdir(), 'fileferry-diff');
-
-function getTempPath(remotePath: string): string {
+function getTempFileName(remotePath: string): string {
   const hash = crypto.createHash('md5').update(remotePath).digest('hex').slice(0, 8);
   const ext = path.extname(remotePath);
   const base = path.basename(remotePath, ext);
-  return path.join(TEMP_DIR, `${base}.remote.${hash}${ext}`);
+  return `${base}.remote.${hash}${ext}`;
 }
 
 export async function diffRemoteWithLocal(
@@ -59,9 +57,7 @@ export async function diffRemoteWithLocal(
     { location: vscode.ProgressLocation.Window, title: `Comparing ${entry.name}...` },
     async () => {
       const content = await connection.downloadFile(entry.remotePath);
-      const tempPath = getTempPath(entry.remotePath);
-      await fs.mkdir(TEMP_DIR, { recursive: true });
-      await fs.writeFile(tempPath, content);
+      const tempPath = await privateTempDirectory.write('diff', getTempFileName(entry.remotePath), content);
 
       // Tell the user when there's nothing to see, rather than opening an
       // empty-looking diff (identical, or line-endings-only).
