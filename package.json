@@ -730,7 +730,7 @@
     "webpack-cli": "^7.0.2"
   },
   "dependencies": {
-    "basic-ftp": "^5.2.0",
+    "basic-ftp": "^6.2.6",
     "minimatch": "^10.2.4",
     "ssh2": "^1.17.0",
     "ssh2-sftp-client": "^12.1.1"

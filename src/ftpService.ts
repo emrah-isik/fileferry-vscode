@@ -7,6 +7,10 @@ import { TransferService, FileEntry } from './transferService';
 import type { ConnectTarget } from './connectTarget';
 import { connectProviderRegistry } from './ssh/connectProviders';
 
+// basic-ftp's own default; passed explicitly only because the options object
+// is the constructor's second argument.
+const FTP_TIMEOUT_MILLISECONDS = 30000;
+
 // 553 = file name not allowed; some servers use it for write-denied temp
 // files. 550 is also reused here when its body says "permission denied".
 function isFtpPermissionDenied(msg: string): boolean {
@@ -38,7 +42,14 @@ export class FtpService implements TransferService {
       );
     }
 
-    this.client = new FtpClient();
+    // basic-ftp 6 refuses, by default, a passive-mode reply that names a host
+    // other than the one connected to (protection against FTP bounce). 5.x
+    // accepted it, and servers behind NAT that announce an internal address,
+    // or that hand transfers to a second host, depend on that. The 6.x
+    // upgrade was taken for its parser and crash fixes; this option keeps the
+    // connection behaviour exactly as it was. Tightening it is a separate
+    // product decision (it needs a per-server setting and a clear error).
+    this.client = new FtpClient(FTP_TIMEOUT_MILLISECONDS, { allowSeparateTransferHost: true });
 
     let secure: boolean | 'implicit' = false;
     if (server.type === 'ftps') {
