@@ -104,6 +104,8 @@ local: /workspace/public/index.php
   → remote: /var/www/public_html/index.php
 ```
 
+**Containment (both directions)**: `resolve()` throws for a local file outside the workspace, so an upload cannot build a remote path that escapes `rootPath`. `resolveLocalPath()`, the reverse mapping used by Download to Workspace and Compare with Local, returns `null` when the mapped local path would lie outside the workspace (`..` segments in the remote path or in a mapping's local side). Callers treat `null` as "no local counterpart": a download falls back to the save dialog.
+
 If no mapping matches and there is no `/` catch-all, a `NoMappingError` is thrown and the file is skipped with a warning.
 
 ---
