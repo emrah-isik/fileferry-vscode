@@ -33,6 +33,17 @@ function isFileFerryArtifact(relativeLocal: string): boolean {
   );
 }
 
+// True when a path, expressed relative to the workspace root, points outside
+// it. Two shapes of escape: a `../` prefix, and (on Windows, across drives) an
+// absolute path, because path.relative can't express that as `../`.
+function escapesWorkspace(relativeToWorkspace: string): boolean {
+  return (
+    path.isAbsolute(relativeToWorkspace) ||
+    relativeToWorkspace === '..' ||
+    relativeToWorkspace.startsWith('..' + path.sep)
+  );
+}
+
 export class PathResolver {
   resolve(localPath: string, workspaceRoot: string, serverConfig: ServerConfig): ResolvedUploadItem {
     const relativeToWorkspace = path.relative(workspaceRoot, localPath);
@@ -40,13 +51,7 @@ export class PathResolver {
     // A file outside the workspace would build a remote path that escapes the
     // server's rootPath (e.g. `/var/www/../etc/passwd`). Checked first, and
     // independent of `ignoreExclusions` — force-upload must never override it.
-    // Two shapes of escape: a `../` prefix, and (on Windows, across drives) an
-    // absolute path, because path.relative can't express that as `../`.
-    if (
-      path.isAbsolute(relativeToWorkspace) ||
-      relativeToWorkspace === '..' ||
-      relativeToWorkspace.startsWith('..' + path.sep)
-    ) {
+    if (escapesWorkspace(relativeToWorkspace)) {
       throw new Error(`File is outside the workspace: ${localPath}`);
     }
 
@@ -135,7 +140,9 @@ export class PathResolver {
 
   /**
    * Reverse path resolution: remote → local.
-   * Returns the absolute local workspace path, or null if no mapping matches.
+   * Returns the absolute local workspace path, or null if no mapping matches
+   * or the mapped path would lie outside the workspace. Callers treat null as
+   * "no local counterpart": a download asks where to save instead.
    */
   resolveLocalPath(remotePath: string, workspaceRoot: string, serverConfig: ServerConfig): string | null {
     const rootPath = (serverConfig.rootPathOverride?.trim() || serverConfig.rootPath).replace(/\/$/, '');
@@ -172,7 +179,15 @@ export class PathResolver {
 
         const mappingLocal = mapping.localPath === '/' ? '' : mapping.localPath.replace(/^\//, '');
         const localRelative = [mappingLocal, relativeToMapping].filter(Boolean).join('/');
-        return path.join(workspaceRoot, localRelative);
+        const localPath = path.join(workspaceRoot, localRelative);
+
+        // The mirror of the check in resolve(): `..` segments in the remote
+        // path (or in a mapping's local side) must never carry a download out
+        // of the workspace, e.g. /var/www/../../etc/cron.d/x → /etc/cron.d/x.
+        if (escapesWorkspace(path.relative(workspaceRoot, localPath))) {
+          return null;
+        }
+        return localPath;
       }
     }
 

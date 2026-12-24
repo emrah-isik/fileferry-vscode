@@ -488,6 +488,7 @@ Right-click a file in the Remote File Browser and choose **Download to Workspace
 
 - If the file's remote path matches a path mapping, it downloads to the corresponding local path
 - If no mapping matches, FileFerry prompts you to choose a save location
+- A mapped download always stays inside the workspace folder. If the mapped path would fall outside it (for example a remote path containing `..`), FileFerry prompts for a save location instead
 
 ---
 

@@ -59,4 +59,26 @@ describe('PathResolver with Windows path separators', () => {
       mappings: [{ localPath: '/', remotePath: '' }],
     })).toThrow(/excluded/);
   });
+
+  // R2-3: the reverse direction (remote → local) gets the same containment.
+  describe('resolveLocalPath', () => {
+    const reverseConfig = { rootPath: '/var/www/html', mappings: [], excludedPaths: [] };
+
+    it('maps an ordinary remote path into the workspace', () => {
+      expect(resolver.resolveLocalPath('/var/www/html/src/app.php', workspaceRoot, reverseConfig))
+        .toBe('C:\\workspace\\src\\app.php');
+    });
+
+    it('returns null for a remote path whose ".." segments leave the workspace', () => {
+      expect(resolver.resolveLocalPath('/var/www/html/../../../Windows/hosts', workspaceRoot, reverseConfig))
+        .toBeNull();
+    });
+
+    // A backslash is an ordinary character in a POSIX file name but a
+    // separator on Windows, so a remote name can smuggle a traversal in.
+    it('returns null for a remote file name that uses backslashes to leave the workspace', () => {
+      expect(resolver.resolveLocalPath('/var/www/html/..\\..\\Windows\\hosts', workspaceRoot, reverseConfig))
+        .toBeNull();
+    });
+  });
 });
