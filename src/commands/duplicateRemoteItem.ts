@@ -151,7 +151,7 @@ async function duplicateSingleFile(
       location: vscode.ProgressLocation.Window,
       title: `Duplicating ${entry.name}...`,
     },
-    () => transferRemoteFile(entry.name, entry.remotePath, newPath, dependencies.connection)
+    () => transferRemoteFile(entry.name, entry.remotePath, newPath, dependencies.connection, entry.mode)
   );
   historyEntries.push(makeHistoryEntry(config, serverName, result.tempPath, newPath, result.error));
   await logHistoryBatch(config, historyEntries, output);
@@ -363,7 +363,7 @@ async function duplicateMany(
           remainingCount += result.remaining;
           failures.push(...result.failures);
         } else {
-          const result = await transferRemoteFile(entry.name, entry.remotePath, newPath, connection);
+          const result = await transferRemoteFile(entry.name, entry.remotePath, newPath, connection, entry.mode);
           historyEntries.push(makeHistoryEntry(config, serverName, result.tempPath, newPath, result.error));
           if (result.error !== undefined) {
             failures.push({ label: entry.name, message: result.error });
@@ -501,7 +501,7 @@ async function copyFolderTree(
     progress?.report({ message: fileName });
 
     const destinationPath = destinationRoot + file.remotePath.slice(sourceRoot.length);
-    const result = await transferRemoteFile(fileName, file.remotePath, destinationPath, connection);
+    const result = await transferRemoteFile(fileName, file.remotePath, destinationPath, connection, file.mode);
     historyEntries.push(makeHistoryEntry(config, serverName, result.tempPath, destinationPath, result.error));
     if (result.error !== undefined) {
       failures.push({ label: file.remotePath, message: result.error });
@@ -539,7 +539,8 @@ async function transferRemoteFile(
   sourceName: string,
   sourceRemotePath: string,
   destinationPath: string,
-  connection: RemoteBrowserConnection
+  connection: RemoteBrowserConnection,
+  sourceMode?: string
 ): Promise<{ tempPath: string; error?: string }> {
   const hash = crypto.createHash('md5').update(sourceRemotePath).digest('hex').slice(0, 8);
   let tempPath = `${sourceName}.duplicate.${hash}`;
@@ -547,7 +548,14 @@ async function transferRemoteFile(
   try {
     const content = await connection.downloadFile(sourceRemotePath);
     tempPath = await privateTempDirectory.write('browse', tempPath, content);
-    await connection.uploadFile(tempPath, destinationPath);
+    // The copy gets the mode of its source when the listing reported one
+    // (register R2-8): a private file must not come out wider than it was.
+    const newFileMode = sourceMode !== undefined ? Number.parseInt(sourceMode, 8) : Number.NaN;
+    if (Number.isNaN(newFileMode)) {
+      await connection.uploadFile(tempPath, destinationPath);
+    } else {
+      await connection.uploadFile(tempPath, destinationPath, { newFileMode });
+    }
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     return { tempPath, error: message };

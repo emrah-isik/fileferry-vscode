@@ -20,7 +20,14 @@ import { DEFAULT_ALGORITHMS } from './ssh/defaultAlgorithms';
 import { chainConnect, ChainConnectResult } from './ssh/chainConnect';
 import { reportRouteNotices, resolveRoute } from './ssh/routeResolution';
 import type { ResolverDeps } from './ssh/SshConfigResolver';
-import { TransferService, RemoteCommandResult, RemoteCommandRunner, FileEntry } from './transferService';
+import { TransferService, RemoteCommandResult, RemoteCommandRunner, FileEntry, UploadFileOptions } from './transferService';
+
+// Mode of a file an upload creates when the caller names none: readable by
+// all, writable by its owner only.
+const DEFAULT_NEW_FILE_MODE = 0o644;
+// Permission, setuid, setgid and sticky bits of a stat mode, without the
+// file-type bits.
+const PERMISSION_BITS = 0o7777;
 
 function isPermissionDenied(err: { code?: string | number; message?: string }): boolean {
   if (err.code === 'EACCES' || err.code === 3) {
@@ -347,10 +354,17 @@ export class SftpService implements TransferService, RemoteCommandRunner {
     }
   }
 
-  async uploadFile(localPath: string, remotePath: string): Promise<void> {
+  async uploadFile(localPath: string, remotePath: string, options?: UploadFileOptions): Promise<void> {
     if (!this.client) {
       throw new Error('Not connected. Call connect() before uploading.');
     }
+
+    // Always name the mode (register R2-8): ssh2's write stream sets its mode
+    // with an explicit chmod and defaults to 0o666, which the server's umask
+    // does not narrow, so an upload without one ends world-writable.
+    const putOptions = {
+      writeStreamOptions: { mode: await this.modeForUpload(remotePath, options?.newFileMode) },
+    };
 
     // Atomic upload: write to a temp file, then rename in one operation.
     // If the transfer is interrupted, the original file remains intact.
@@ -358,19 +372,19 @@ export class SftpService implements TransferService, RemoteCommandRunner {
     const tempPath = atomicUploadTempPath(remotePath);
 
     try {
-      await this.client.put(localPath, tempPath);
+      await this.client.put(localPath, tempPath, putOptions);
     } catch (err: unknown) {
       const error = err as { code?: string | number; message?: string };
       // Remote directory doesn't exist — create it recursively and retry
       if (error.code === 'ERR_BAD_PATH' || error.message?.includes('No such file')) {
         const remoteDir = path.posix.dirname(remotePath);
         await this.client.mkdir(remoteDir, true);
-        await this.client.put(localPath, tempPath);
+        await this.client.put(localPath, tempPath, putOptions);
       } else if (isPermissionDenied(error)) {
         // Target file is writable but the directory isn't (common on shared
         // hosting), so creating the sidecar temp file fails. Fall back to a
         // direct overwrite — non-atomic, but lets the upload succeed.
-        await this.client.put(localPath, remotePath);
+        await this.client.put(localPath, remotePath, putOptions);
         return;
       } else {
         throw err;
@@ -393,6 +407,18 @@ export class SftpService implements TransferService, RemoteCommandRunner {
         // Best effort — ignore cleanup failure
       }
       throw err;
+    }
+  }
+
+  // The mode an upload to `remotePath` must write: the mode of the file it
+  // replaces, so a deploy never changes permissions, or the mode for a new
+  // file. A target that cannot be inspected is treated as new.
+  private async modeForUpload(remotePath: string, newFileMode: number = DEFAULT_NEW_FILE_MODE): Promise<number> {
+    try {
+      const stats = await this.client!.stat(remotePath);
+      return stats.mode & PERMISSION_BITS;
+    } catch {
+      return newFileMode;
     }
   }
 

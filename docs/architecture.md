@@ -186,7 +186,7 @@ FileFerry supports multiple protocols (SFTP, FTP, FTPS) through a shared `Transf
 interface TransferService {
   readonly connected: boolean;
   connect(target: ConnectTarget, credentials, options?): Promise<void>;
-  uploadFile(localPath, remotePath): Promise<void>;
+  uploadFile(localPath, remotePath, options?: { newFileMode?: number }): Promise<void>;
   get(remotePath): Promise<Buffer>;
   listDirectory(remotePath): Promise<Array<{ name: string; type: string }>>;
   listDirectoryDetailed(remotePath): Promise<FileEntry[]>;
@@ -217,6 +217,7 @@ interface TransferService {
 - Host key verification applies to every SSH connection: SFTP sessions (`SftpService.connect()` takes the `HostKeyProvider` from the registry below unless the caller passes an explicit `hostVerifier`), jump-host dials, and the SSH terminal's raw client (the latter two through `createCredentialDialer`). FTP/FTPS have no SSH host key and pass nothing.
 - `FileEntry` is a protocol-agnostic type (`{ name, type, size, modifyTime, mode? }`) that replaces the ssh2-specific `SftpClient.FileInfo` across the codebase. `mode` is the listing-derived octal permission string (`"644"`), always present on SFTP, only for unix-style listings on FTP; consumers must not assume it.
 - FTP `mkdir` is basic-ftp's `ensureDir`: it always creates missing parents *and* changes the client's working directory, acceptable only because every FileFerry remote path is absolute and callers pre-check collisions with `exists()`.
+- **Upload mode (SFTP).** `SftpService.uploadFile` always names the mode of the file it writes: the mode of the file it replaces (one `stat` before the upload), otherwise `options.newFileMode`, otherwise `0o644`. It must, because ssh2's SFTP write stream applies its mode with an explicit chmod and defaults to `0o666`, which the server's umask does not narrow. The remote duplicate passes the source's listing mode as `newFileMode`. `FtpService.uploadFile` ignores the option; the FTP server decides.
 - Honest failures: `FtpService.chmod` propagates `SITE CHMOD` rejections (the deploy path best-efforts at its own call site), and an **empty** FTP listing is verified with a `cd` probe: some servers report permission-denied directories as empty, which would otherwise let a recursive copy silently skip a subtree.
 
 **SSH connect providers** (`src/ssh/connectProviders.ts`, vscode-free; implementations in `src/ssh/vscodeConnectProviders.ts`, registered once from `extension.ts`):

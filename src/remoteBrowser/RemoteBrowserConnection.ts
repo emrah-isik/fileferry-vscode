@@ -278,9 +278,17 @@ export class RemoteBrowserConnection {
     return this.sftp.get(remotePath);
   }
 
-  async uploadFile(localPath: string, remotePath: string, options?: { interactive?: boolean }): Promise<void> {
+  async uploadFile(
+    localPath: string,
+    remotePath: string,
+    options?: { interactive?: boolean; newFileMode?: number }
+  ): Promise<void> {
     await this.ensureConnected(options);
     this.resetIdleTimer();
+    if (options?.newFileMode !== undefined) {
+      await this.sftp.uploadFile(localPath, remotePath, { newFileMode: options.newFileMode });
+      return;
+    }
     await this.sftp.uploadFile(localPath, remotePath);
   }
 

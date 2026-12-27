@@ -253,6 +253,8 @@ The one prompt that is not a Quick Pick is the Sync to Remote delete-extras conf
 
 FileFerry uploads to a temporary file first, then renames it to the final path. This prevents partial or corrupted files on the server if the connection drops mid-transfer.
 
+**File permissions (SFTP).** An upload over an existing file keeps that file's permissions: a `640` config file or a `755` script is still `640` or `755` afterwards. A file that did not exist yet is created as `644` (owner can write, everyone can read). **Duplicate** in the Remote Files panel gives the copy the permissions of its source. Use **Change Permissions…** in the panel when a new file needs something else, for example group write. Versions up to 0.16.1 left every file they uploaded over SFTP as `666` (writable by every account on the server); such files keep `666` when they are uploaded again, because the existing mode is kept, so set them once by hand on the server (for example `chmod 644`). Over FTP the server decides the permissions of an uploaded file.
+
 ---
 
 ## The Changed Files View

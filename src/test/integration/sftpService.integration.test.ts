@@ -87,4 +87,36 @@ describeIntegration('SftpService integration (real SFTP server)', () => {
     const result = await service.stat(`/tmp/.fileferry-it-missing-${process.pid}.txt`);
     expect(result).toBeNull();
   });
+  // Register R2-8. The unit tests only prove a mode is handed to the library;
+  // these prove what a real server then stores. Before the fix both files
+  // ended as 666, whatever the server's umask.
+  describe('mode of an uploaded file', () => {
+    const remoteModeProbe = `/tmp/.fileferry-it-mode-${process.pid}-${Date.now()}.txt`;
+
+    const modeOf = async (remotePath: string): Promise<string | undefined> => {
+      const entries = await service.listDirectoryDetailed(path.posix.dirname(remotePath));
+      return entries.find(entry => entry.name === path.posix.basename(remotePath))?.mode;
+    };
+
+    afterAll(async () => {
+      try { await service.deleteFile(remoteModeProbe); } catch { /* best effort cleanup */ }
+    });
+
+    it('creates a new file as 644', async () => {
+      await service.uploadFile(localProbe, remoteModeProbe);
+      expect(await modeOf(remoteModeProbe)).toBe('644');
+    });
+
+    it('keeps the mode of the file it replaces', async () => {
+      await service.chmod(remoteModeProbe, 0o640);
+      await service.uploadFile(localProbe, remoteModeProbe);
+      expect(await modeOf(remoteModeProbe)).toBe('640');
+    });
+
+    it('creates a new file with the mode the caller asks for', async () => {
+      await service.deleteFile(remoteModeProbe);
+      await service.uploadFile(localProbe, remoteModeProbe, { newFileMode: 0o600 });
+      expect(await modeOf(remoteModeProbe)).toBe('600');
+    });
+  });
 });

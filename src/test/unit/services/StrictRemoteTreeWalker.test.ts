@@ -52,6 +52,20 @@ describe('walkRemoteTreeStrict', () => {
     expect(snapshot.totalBytes).toBe(1250);
   });
 
+  it('carries the permission mode of a file when the listing reports one (R2-8)', async () => {
+    listings.set('/var/www/keys', [
+      { ...entry('deploy.key', '-', 400), mode: '600' },
+      entry('readme.txt', '-', 10),
+    ]);
+
+    const snapshot = await walkRemoteTreeStrict(lister, '/var/www/keys');
+
+    expect(snapshot.files).toEqual([
+      { remotePath: '/var/www/keys/deploy.key', size: 400, mode: '600' },
+      { remotePath: '/var/www/keys/readme.txt', size: 10 },
+    ]);
+  });
+
   it('skips symlinks but records their paths for the confirmation', async () => {
     listings.set('/var/www/assets', [
       entry('current', 'l'),

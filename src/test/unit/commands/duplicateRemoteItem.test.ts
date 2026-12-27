@@ -154,6 +154,17 @@ describe('duplicateRemoteItem', () => {
       expect(mockRefresh).not.toHaveBeenCalled();
     });
 
+    it('gives the copy the mode of its source, so a private file is not widened (R2-8)', async () => {
+      const item = makeItem({ name: 'deploy.key', remotePath: '/var/www/deploy.key', mode: '600' });
+      vscode.window.showInputBox.mockResolvedValue('deploy copy.key');
+
+      await duplicateRemoteItem([item], dependencies());
+
+      expect(mockConnection.uploadFile).toHaveBeenCalledWith(
+        expect.any(String), '/var/www/deploy copy.key', { newFileMode: 0o600 }
+      );
+    });
+
     it('downloads to a temp file, uploads to the new path, and cleans the temp up', async () => {
       const item = makeItem({ name: 'index.php', remotePath: '/var/www/index.php' });
       const tempPath = expectedTempPath('index.php', '/var/www/index.php');
@@ -479,6 +490,26 @@ describe('duplicateRemoteItem', () => {
         expect.any(Number)
       );
       expect(mockRefresh).toHaveBeenCalledTimes(1);
+    });
+
+    it('gives each copied file the mode of its source (R2-8)', async () => {
+      mockWalkRemoteTreeStrict.mockResolvedValue({
+        ...snapshot(),
+        files: [
+          { remotePath: '/var/www/assets/deploy.key', size: 400, mode: '600' },
+          { remotePath: '/var/www/assets/logo.png', size: 1000 },
+        ],
+      });
+
+      await duplicateRemoteItem([folderItem()], dependencies());
+
+      expect(mockConnection.uploadFile).toHaveBeenCalledWith(
+        expect.any(String), '/var/www/assets copy/deploy.key', { newFileMode: 0o600 }
+      );
+      // No mode in the listing: the service's own default for a new file applies.
+      expect(mockConnection.uploadFile).toHaveBeenCalledWith(
+        expect.any(String), '/var/www/assets copy/logo.png'
+      );
     });
 
     it('logs one batched history call with a remote-duplicate row per copied file', async () => {

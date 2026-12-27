@@ -12,6 +12,10 @@ export interface FileEntry {
   mode?: string;
 }
 
+export interface UploadFileOptions {
+  newFileMode?: number;
+}
+
 export interface TransferService {
   readonly connected: boolean;
 
@@ -54,7 +58,10 @@ export interface TransferService {
    */
   readonly routeKeys?: readonly string[];
 
-  uploadFile(localPath: string, remotePath: string): Promise<void>;
+  // An upload over an existing file keeps that file's permission mode.
+  // `newFileMode` is the mode for a file that does not exist yet (register
+  // R2-8); a service that cannot set modes ignores it.
+  uploadFile(localPath: string, remotePath: string, options?: UploadFileOptions): Promise<void>;
   get(remotePath: string): Promise<Buffer>;
   listDirectory(remotePath: string): Promise<Array<{ name: string; type: string }>>;
   listDirectoryDetailed(remotePath: string): Promise<FileEntry[]>;
