@@ -10,6 +10,7 @@ const mockConnection = {
   disconnect: jest.fn(),
   getRootPath: jest.fn().mockReturnValue('/var/www'),
   getCurrentServerId: jest.fn().mockReturnValue('server-a'),
+  getDefaultServerId: jest.fn().mockResolvedValue('server-a'),
   onDidDisconnect: jest.fn(),
   onDidLoseRoute: jest.fn(),
 };
@@ -34,6 +35,38 @@ describe('RemoteBrowserProvider', () => {
       };
       const item = new RemoteFileItem(entry);
       expect(provider.getTreeItem(item)).toBe(item);
+    });
+  });
+
+  // Register N-1.
+  describe('showsDefaultServer', () => {
+    beforeEach(async () => {
+      mockConnection.getDefaultServerId.mockResolvedValue('server-a');
+      mockConnection.getCurrentServerId.mockReturnValue('server-a');
+      mockConnection.listDirectory.mockResolvedValue([]);
+    });
+    afterEach(() => { mockConnection.getCurrentServerId.mockReturnValue('server-a'); });
+
+    it('is true after listing the default server, an empty folder included', async () => {
+      await provider.getChildren();
+      expect(await provider.showsDefaultServer()).toBe(true);
+    });
+
+    it('is false from the moment the default changes until the new server is listed', async () => {
+      await provider.getChildren();
+      mockConnection.getDefaultServerId.mockResolvedValue('server-b');
+      expect(await provider.showsDefaultServer()).toBe(false);
+
+      // Connected to the new server, its listing still on the way.
+      mockConnection.getCurrentServerId.mockReturnValue('server-b');
+      expect(await provider.showsDefaultServer()).toBe(false);
+
+      await provider.getChildren();
+      expect(await provider.showsDefaultServer()).toBe(true);
+    });
+
+    it('leaves the answer to the command when nothing is listed', async () => {
+      expect(await provider.showsDefaultServer()).toBe(true);
     });
   });
 

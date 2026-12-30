@@ -32,7 +32,7 @@ import { downloadToWorkspace } from './commands/downloadToWorkspace';
 import { diffRemoteWithLocal } from './commands/diffRemoteWithLocal';
 import { deleteRemoteItem } from './commands/deleteRemoteItem';
 import { privateTempDirectory } from './services/PrivateTempDirectory';
-import { resolveListedTargets, resolveListedTarget } from './commands/remoteTargets';
+import { onCurrentListing, resolveListedTargets, resolveListedTarget } from './commands/remoteTargets';
 import { createRemoteFile } from './commands/createRemoteFile';
 import { createRemoteFolder } from './commands/createRemoteFolder';
 import { renameRemoteItem } from './commands/renameRemoteItem';
@@ -476,6 +476,13 @@ export function activate(context: vscode.ExtensionContext): void {
     resolveListedTargets(clickedArgument, selectedArguments, findListedItem);
   const listedTarget = (clickedArgument: unknown): RemoteFileItem | undefined =>
     resolveListedTarget(clickedArgument, findListedItem);
+  // Commands that act on a row or on the panel's current path. Not for
+  // refresh, navigateTo, disconnect and copyPath, which touch no server path.
+  const registerPanelCommand = <Arguments extends unknown[]>(
+    command: string,
+    handler: (...commandArguments: Arguments) => unknown
+  ): vscode.Disposable =>
+    vscode.commands.registerCommand(command, onCurrentListing(browserProvider, handler));
 
   // The terminal dials its own raw ssh2 client through the same registry
   // providers (prompts, host keys, pool) as every SFTP connect.
@@ -584,7 +591,7 @@ export function activate(context: vscode.ExtensionContext): void {
       () => browserProvider.resume()
     ),
 
-    vscode.commands.registerCommand(
+    registerPanelCommand(
       'fileferry.remoteBrowser.openFile',
       (argument: unknown) => {
         const target = listedTarget(argument);
@@ -601,7 +608,7 @@ export function activate(context: vscode.ExtensionContext): void {
         copyRemotePath(listedTargets(item, selectedItems))
     ),
 
-    vscode.commands.registerCommand(
+    registerPanelCommand(
       'fileferry.remoteBrowser.downloadToWorkspace',
       withErrorHandling('downloadToWorkspace', async (item: unknown, selectedItems?: unknown) => {
         const targetEntries = listedTargets(item, selectedItems).map(target => target.entry);
@@ -609,7 +616,7 @@ export function activate(context: vscode.ExtensionContext): void {
       })
     ),
 
-    vscode.commands.registerCommand(
+    registerPanelCommand(
       'fileferry.remoteBrowser.diffWithLocal',
       withErrorHandling('diffWithLocal', async (item: unknown) => {
         const target = listedTarget(item);
@@ -620,7 +627,7 @@ export function activate(context: vscode.ExtensionContext): void {
       })
     ),
 
-    vscode.commands.registerCommand(
+    registerPanelCommand(
       'fileferry.remoteBrowser.delete',
       (item: unknown, selectedItems?: unknown) => deleteRemoteItem(
         listedTargets(item, selectedItems),
@@ -629,7 +636,7 @@ export function activate(context: vscode.ExtensionContext): void {
       )
     ),
 
-    vscode.commands.registerCommand(
+    registerPanelCommand(
       'fileferry.remoteBrowser.rename',
       (item: unknown) => {
         const target = listedTarget(item);
@@ -646,7 +653,7 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     ),
 
-    vscode.commands.registerCommand(
+    registerPanelCommand(
       'fileferry.remoteBrowser.duplicate',
       (item: unknown, selectedItems?: unknown) =>
         duplicateRemoteItem(listedTargets(item, selectedItems), {
@@ -657,7 +664,7 @@ export function activate(context: vscode.ExtensionContext): void {
         })
     ),
 
-    vscode.commands.registerCommand(
+    registerPanelCommand(
       'fileferry.remoteBrowser.move',
       (item: unknown, selectedItems?: unknown) =>
         moveRemoteItem(listedTargets(item, selectedItems), {
@@ -670,7 +677,7 @@ export function activate(context: vscode.ExtensionContext): void {
         })
     ),
 
-    vscode.commands.registerCommand(
+    registerPanelCommand(
       'fileferry.remoteBrowser.chmod',
       (item: unknown, selectedItems?: unknown) =>
         chmodRemoteItem(listedTargets(item, selectedItems), {
@@ -681,7 +688,7 @@ export function activate(context: vscode.ExtensionContext): void {
         })
     ),
 
-    vscode.commands.registerCommand(
+    registerPanelCommand(
       'fileferry.remoteBrowser.uploadFilesHere',
       (item: unknown) => {
         const target = listedTarget(item);
@@ -697,7 +704,7 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     ),
 
-    vscode.commands.registerCommand(
+    registerPanelCommand(
       'fileferry.remoteBrowser.uploadFolderHere',
       (item: unknown) => {
         const target = listedTarget(item);
@@ -713,7 +720,7 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     ),
 
-    vscode.commands.registerCommand(
+    registerPanelCommand(
       'fileferry.remoteBrowser.uploadFilesToCurrentPath',
       () => {
         const currentPath = browserProvider.getCurrentPath();
@@ -730,7 +737,7 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     ),
 
-    vscode.commands.registerCommand(
+    registerPanelCommand(
       'fileferry.remoteBrowser.uploadFolderToCurrentPath',
       () => {
         const currentPath = browserProvider.getCurrentPath();
@@ -747,7 +754,7 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     ),
 
-    vscode.commands.registerCommand(
+    registerPanelCommand(
       'fileferry.remoteBrowser.createFile',
       (item: unknown) => {
         const target = listedTarget(item);
@@ -764,7 +771,7 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     ),
 
-    vscode.commands.registerCommand(
+    registerPanelCommand(
       'fileferry.remoteBrowser.createFolder',
       (item: unknown) => {
         const target = listedTarget(item);
@@ -780,7 +787,7 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     ),
 
-    vscode.commands.registerCommand(
+    registerPanelCommand(
       'fileferry.remoteBrowser.createFileInCurrentPath',
       () => {
         const currentPath = browserProvider.getCurrentPath();
@@ -798,7 +805,7 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     ),
 
-    vscode.commands.registerCommand(
+    registerPanelCommand(
       'fileferry.remoteBrowser.createFolderInCurrentPath',
       () => {
         const currentPath = browserProvider.getCurrentPath();
@@ -848,7 +855,7 @@ export function activate(context: vscode.ExtensionContext): void {
     // Folder context menu → the clicked folder. Kept separate from the title
     // command below: VS Code passes the selected row to a title command that
     // shares its id, which would override the current path (manual §K K7).
-    vscode.commands.registerCommand(
+    registerPanelCommand(
       'fileferry.remoteBrowser.openSshTerminalHere',
       withErrorHandling('remoteBrowser.openSshTerminalHere', async (item: unknown) => {
         // No argument (palette, keybinding) means the folder the panel shows.
@@ -866,7 +873,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
     // Panel title icon → always the folder the panel is showing, never a
     // selected row.
-    vscode.commands.registerCommand(
+    registerPanelCommand(
       'fileferry.remoteBrowser.openSshTerminalCurrentPath',
       withErrorHandling('remoteBrowser.openSshTerminalCurrentPath', () =>
         openTerminal({ serverId: null, remotePath: browserProvider.getCurrentPath() ?? undefined })

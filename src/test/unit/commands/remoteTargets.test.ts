@@ -1,4 +1,4 @@
-import { resolveListedTargets, resolveListedTarget, dropDescendantTargets } from '../../../commands/remoteTargets';
+import { onCurrentListing, resolveListedTargets, resolveListedTarget, dropDescendantTargets } from '../../../commands/remoteTargets';
 import { RemoteFileItem, RemoteEntry } from '../../../remoteBrowser/RemoteFileItem';
 
 const vscode = require('vscode');
@@ -197,5 +197,32 @@ describe('dropDescendantTargets', () => {
     const result = dropDescendantTargets([rootItem, childItem, otherChildItem]);
 
     expect(result).toEqual([rootItem]);
+  });
+});
+
+// Register N-1: after the default server changes, the panel shows the rows of
+// the previous server until the new listing arrives, while the connection
+// already goes to the new one.
+describe('onCurrentListing', () => {
+  beforeEach(() => {
+    vscode.window.showErrorMessage.mockReset();
+  });
+
+  it('runs the command with its arguments while the panel shows the default server', async () => {
+    const command = jest.fn().mockResolvedValue('done');
+
+    await expect(onCurrentListing({ showsDefaultServer: async () => true }, command)('clicked', ['selected'])).resolves.toBe('done');
+
+    expect(command).toHaveBeenCalledWith('clicked', ['selected']);
+    expect(vscode.window.showErrorMessage).not.toHaveBeenCalled();
+  });
+
+  it('refuses, with a reason, while the panel still shows another server', async () => {
+    const command = jest.fn();
+
+    await onCurrentListing({ showsDefaultServer: async () => false }, command)('clicked');
+
+    expect(command).not.toHaveBeenCalled();
+    expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(expect.stringContaining('still shows the previous server'));
   });
 });

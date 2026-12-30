@@ -334,6 +334,11 @@ export class RemoteBrowserConnection {
     await this.sftp.chmod(remotePath, mode);
   }
 
+  /** The server the next operation will run on, whatever is connected now. */
+  async getDefaultServerId(): Promise<string | null> {
+    return (await this.configManager.getConfig())?.defaultServerId || null;
+  }
+
   getCurrentServerId(): string | null {
     return this.currentServerId;
   }
