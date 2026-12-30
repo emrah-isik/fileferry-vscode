@@ -1,6 +1,7 @@
 import { SftpService } from '../sftpService';
 import { ServerConfig } from '../types';
 import * as fs from 'fs';
+import { stat as statLocalFile } from 'fs/promises';
 import { EventEmitter } from 'events';
 import * as agentResolverModule from '../ssh/agentResolver';
 import {
@@ -53,6 +54,7 @@ jest.mock('ssh2-sftp-client', () => {
 });
 
 jest.mock('fs');
+jest.mock('fs/promises');
 jest.mock('../ssh/agentResolver');
 jest.mock('../ssh/chainConnect');
 
@@ -1122,6 +1124,63 @@ describe('SftpService', () => {
       expect(mockMethods.put).toHaveBeenNthCalledWith(
         2, '/local/a.php', '/var/www/a.php', writtenWithMode(0o664)
       );
+    });
+  });
+
+  // Register NEW-1: when the server cannot store the data (disk or quota
+  // full), ssh2 closes the write stream without an error and put() resolves.
+  describe('uploadFile: incomplete transfers', () => {
+    const localSizes = (...sizes: number[]) => {
+      (statLocalFile as jest.Mock).mockReset();
+      sizes.forEach(size => (statLocalFile as jest.Mock).mockResolvedValueOnce({ size }));
+    };
+    // The size the server reports for whatever the upload wrote.
+    const remoteSize = (size: number | undefined) => mockMethods.stat.mockResolvedValue({ mode: 0o100644, size });
+
+    beforeEach(async () => {
+      mockMethods.connect.mockResolvedValue(undefined);
+      mockMethods.put.mockReset().mockResolvedValue(undefined);
+      mockMethods.posixRename.mockReset().mockResolvedValue(undefined);
+      mockMethods.delete.mockReset().mockResolvedValue(undefined);
+      await service.connect(serverConfig, { password: 'secret' });
+    });
+
+    it('fails, leaves the live file alone and removes the temporary file when fewer bytes arrived', async () => {
+      localSizes(200000, 200000);
+      remoteSize(65536);
+      await expect(service.uploadFile('/local/a.php', '/var/www/a.php')).rejects.toThrow(/65536 of 200000 bytes/);
+      expect(mockMethods.posixRename).not.toHaveBeenCalled();
+      expect(mockMethods.rename).not.toHaveBeenCalled();
+      expect(mockMethods.delete).toHaveBeenCalledWith(tempFor('/var/www/a.php'));
+    });
+
+    it('replaces the live file when all bytes arrived', async () => {
+      localSizes(200000);
+      remoteSize(200000);
+      await service.uploadFile('/local/a.php', '/var/www/a.php');
+      expect(mockMethods.posixRename).toHaveBeenCalledWith(tempFor('/var/www/a.php'), '/var/www/a.php');
+    });
+
+    it('accepts a local file that grew just before it was read', async () => {
+      localSizes(100, 150);
+      remoteSize(150);
+      await service.uploadFile('/local/a.log', '/var/www/a.log');
+      expect(mockMethods.posixRename).toHaveBeenCalled();
+    });
+
+    it('reports an incomplete direct overwrite', async () => {
+      localSizes(200000, 200000);
+      remoteSize(0);
+      mockMethods.put.mockRejectedValueOnce(Object.assign(new Error('Permission denied'), { code: 'EACCES' }));
+      await expect(service.uploadFile('/local/a.php', '/var/www/a.php')).rejects.toThrow(/0 of 200000 bytes/);
+      expect(mockMethods.delete).not.toHaveBeenCalled();
+    });
+
+    it('uploads as before when the server does not report a size', async () => {
+      localSizes(200000);
+      remoteSize(undefined);
+      await service.uploadFile('/local/a.php', '/var/www/a.php');
+      expect(mockMethods.posixRename).toHaveBeenCalled();
     });
   });
 

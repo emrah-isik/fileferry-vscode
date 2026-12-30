@@ -1,5 +1,6 @@
 import SftpClient from 'ssh2-sftp-client';
 import * as fs from 'fs';
+import { stat as statLocalFile } from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import { atomicUploadTempPath } from './atomicUploadTempPath';
@@ -34,6 +35,14 @@ function isPermissionDenied(err: { code?: string | number; message?: string }): 
     return true;
   }
   return /permission denied/i.test(err.message ?? '');
+}
+
+async function localFileSize(localPath: string): Promise<number | undefined> {
+  try {
+    return (await statLocalFile(localPath)).size;
+  } catch {
+    return undefined; // the upload itself reports a missing or unreadable file
+  }
 }
 
 export class SftpService implements TransferService, RemoteCommandRunner {
@@ -370,6 +379,7 @@ export class SftpService implements TransferService, RemoteCommandRunner {
     // If the transfer is interrupted, the original file remains intact.
     // Unique per upload: see atomicUploadTempPath.
     const tempPath = atomicUploadTempPath(remotePath);
+    const sizeBefore = await localFileSize(localPath);
 
     try {
       await this.client.put(localPath, tempPath, putOptions);
@@ -385,6 +395,7 @@ export class SftpService implements TransferService, RemoteCommandRunner {
         // hosting), so creating the sidecar temp file fails. Fall back to a
         // direct overwrite — non-atomic, but lets the upload succeed.
         await this.client.put(localPath, remotePath, putOptions);
+        await this.assertStoredCompletely(localPath, sizeBefore, remotePath);
         return;
       } else {
         throw err;
@@ -392,6 +403,7 @@ export class SftpService implements TransferService, RemoteCommandRunner {
     }
 
     try {
+      await this.assertStoredCompletely(localPath, sizeBefore, tempPath);
       // posixRename uses OpenSSH's POSIX rename extension — atomic overwrite.
       // Falls back to regular rename (works when the target doesn't exist yet).
       try {
@@ -407,6 +419,33 @@ export class SftpService implements TransferService, RemoteCommandRunner {
         // Best effort — ignore cleanup failure
       }
       throw err;
+    }
+  }
+
+  // A put() that resolved does not prove the data was stored (register NEW-1):
+  // when the server refuses a write, for example with its disk or quota full,
+  // ssh2 closes the stream without an error. Renaming the result would replace
+  // the live file with an empty or cut-off one. A size the server does not
+  // report proves nothing either way and is accepted.
+  private async assertStoredCompletely(
+    localPath: string, sizeBefore: number | undefined, storedPath: string
+  ): Promise<void> {
+    if (sizeBefore === undefined) {
+      return;
+    }
+    const storedSize = await this.client!.stat(storedPath).then(
+      stats => stats.size as number | undefined,
+      () => undefined
+    );
+    if (storedSize === undefined || storedSize === sizeBefore) {
+      return;
+    }
+    // The local file may have changed between measuring and reading it.
+    const sizeNow = await localFileSize(localPath);
+    if (storedSize !== sizeNow) {
+      throw new Error(
+        `Upload incomplete: the server stored ${storedSize} of ${sizeNow ?? sizeBefore} bytes. Its disk or quota may be full.`
+      );
     }
   }
 
