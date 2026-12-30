@@ -389,7 +389,11 @@ export class SshCredentialPanel {
     };
     await this.deps.credentialManager.save(clone, original.password, original.passphrase);
     await this.sendInitialState();
-    this.panel.webview.postMessage({ command: 'credentialSaved', credential: clone });
+    this.panel.webview.postMessage({
+      command: 'credentialSaved',
+      credential: clone,
+      destinationChanges: await this.deps.credentialManager.getDestinationChanges(),
+    });
   }
 
   private async handleBrowsePrivateKey(): Promise<void> {
