@@ -57,6 +57,7 @@ import { uploadChangedFilesSelection } from './commands/uploadChangedFilesSelect
 import { uploadChangedFilesOnlyNewer } from './commands/uploadChangedFilesOnlyNewer';
 import { connectProviderRegistry } from './ssh/connectProviders';
 import { HostKeyManager } from './ssh/HostKeyManager';
+import { environmentIdentifier } from './storage/environmentIdentifier';
 import { JumpHostPool } from './ssh/JumpHostPool';
 import { VscodeHostKeyProvider, VscodeKeyboardInteractiveProvider } from './ssh/vscodeConnectProviders';
 import { Client as Ssh2Client } from 'ssh2';
@@ -109,7 +110,8 @@ export function activate(context: vscode.ExtensionContext): void {
   output = vscode.window.createOutputChannel('FileFerry');
   context.subscriptions.push(output);
 
-  const credentialManager = new CredentialManager(context);
+  const environmentId = environmentIdentifier(vscode.env.remoteName, context.globalStorageUri.fsPath);
+  const credentialManager = new CredentialManager(context, environmentId);
   // R2-1: record the destination of credentials stored by an older version
   // now, at upgrade time, not at whatever moment they are first used.
   credentialManager.migrateDestinationBindings().catch(err => {
@@ -149,7 +151,7 @@ export function activate(context: vscode.ExtensionContext): void {
   });
   // R2-1: trusted host keys live in SecretStorage. Copy the hosts an older
   // version trusted now, at upgrade time, not at the first connect.
-  const hostKeyManager = new HostKeyManager(context.globalStorageUri.fsPath, context.secrets);
+  const hostKeyManager = new HostKeyManager(context.globalStorageUri.fsPath, context.secrets, environmentId);
   hostKeyManager.migrateKnownHosts().catch(err => {
     output.appendLine(`[warn] Could not migrate trusted host keys: ${err instanceof Error ? err.message : String(err)}`);
   });

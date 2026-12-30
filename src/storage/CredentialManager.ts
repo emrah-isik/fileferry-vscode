@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
-import * as fs from 'fs/promises';
 import * as path from 'path';
 import { SshCredential, SshCredentialWithSecret } from '../models/SshCredential';
+import { readJsonFile, writeFileAtomically } from './atomicJsonFile';
 
 export interface CredentialChangeEvent {
   id: string;
@@ -74,8 +74,6 @@ export class CredentialDestinationChangedError extends Error {
   }
 }
 
-const DESTINATIONS_MIGRATED_KEY = 'fileferry.credentialDestinations.migrated';
-
 /**
  * Credential metadata lives in `globalStorage/credentials.json`, a plain file;
  * passwords and passphrases live in SecretStorage (the OS keychain).
@@ -93,11 +91,13 @@ const DESTINATIONS_MIGRATED_KEY = 'fileferry.credentialDestinations.migrated';
  * use after the upgrade records every credential's destination once, from the
  * file as it is then, and sets a marker. After the marker, a stored secret
  * with no record is refused, so deleting or omitting a record never earns a
- * fresh one.
+ * fresh one. The marker is per environment (C-04): SecretStorage is shared by
+ * local, WSL and Remote-SSH windows, credentials.json is not. A file that
+ * cannot be read leaves the upgrade open (C-12).
  */
 export class CredentialManager {
   private readonly filePath: string;
-  private destinationMigration: Promise<void> | null = null;
+  private destinationMigration: Promise<boolean> | null = null;
 
   // 18a-2b, H3/Q14: the manager is the single source of change events — any
   // save/delete (panel, clone, a future importer) notifies subscribers: the
@@ -113,17 +113,27 @@ export class CredentialManager {
   private readonly withheldEmitter = new vscode.EventEmitter<WithheldSecretEvent>();
   readonly onDidWithholdSecret = this.withheldEmitter.event;
 
-  constructor(private readonly context: vscode.ExtensionContext) {
+  constructor(
+    private readonly context: vscode.ExtensionContext,
+    /** See `environmentIdentifier`. */
+    private readonly environmentId: string
+  ) {
     this.filePath = path.join(context.globalStorageUri.fsPath, 'credentials.json');
   }
 
   async getAll(): Promise<SshCredential[]> {
-    try {
-      const raw = await fs.readFile(this.filePath, 'utf-8');
-      return JSON.parse(raw) as SshCredential[];
-    } catch {
+    return (await this.readCredentials()) ?? [];
+  }
+
+  /** Null when the file exists but does not tell which credentials it holds. */
+  private async readCredentials(): Promise<SshCredential[] | null> {
+    const contents = await readJsonFile(this.filePath);
+    if (contents.state === 'missing') {
       return [];
     }
+    return contents.state === 'read' && Array.isArray(contents.value)
+      ? contents.value as SshCredential[]
+      : null;
   }
 
   async save(
@@ -209,32 +219,41 @@ export class CredentialManager {
    * records the destination of every credential that has none yet, then sets
    * the marker that ends the grace period. Safe to call any number of times.
    */
-  migrateDestinationBindings(): Promise<void> {
+  async migrateDestinationBindings(): Promise<void> {
     if (this.destinationMigration === null) {
       const migration = this.runDestinationMigration();
-      // A failed attempt (keychain unavailable) is retried on the next call.
-      migration.catch(() => {
+      // An attempt that failed (keychain unavailable) or could not read the
+      // file is repeated on the next call.
+      const repeatOnNextCall = (): void => {
         if (this.destinationMigration === migration) {
           this.destinationMigration = null;
         }
-      });
+      };
+      migration.then(completed => { if (!completed) { repeatOnNextCall(); } }, repeatOnNextCall);
       this.destinationMigration = migration;
     }
-    return this.destinationMigration;
+    await this.destinationMigration;
   }
 
-  private async runDestinationMigration(): Promise<void> {
-    if (await this.context.secrets.get(DESTINATIONS_MIGRATED_KEY) !== undefined) {
-      return;
+  /** Resolves to whether the upgrade is complete. */
+  private async runDestinationMigration(): Promise<boolean> {
+    const markerKey = `fileferry.credentialDestinations.migrated.${this.environmentId}`;
+    if (await this.context.secrets.get(markerKey) !== undefined) {
+      return true;
     }
-    for (const credential of await this.getAll()) {
+    const credentials = await this.readCredentials();
+    if (credentials === null) {
+      return false;
+    }
+    for (const credential of credentials) {
       if (await this.context.secrets.get(this.destinationKey(credential.id)) === undefined) {
         await this.context.secrets.store(
           this.destinationKey(credential.id), JSON.stringify(destinationOf(credential))
         );
       }
     }
-    await this.context.secrets.store(DESTINATIONS_MIGRATED_KEY, '1');
+    await this.context.secrets.store(markerKey, '1');
+    return true;
   }
 
   /**
@@ -280,7 +299,6 @@ export class CredentialManager {
   }
 
   private async writeFile(credentials: SshCredential[]): Promise<void> {
-    await fs.mkdir(path.dirname(this.filePath), { recursive: true });
-    await fs.writeFile(this.filePath, JSON.stringify(credentials, null, 2), 'utf-8');
+    await writeFileAtomically(this.filePath, JSON.stringify(credentials, null, 2));
   }
 }

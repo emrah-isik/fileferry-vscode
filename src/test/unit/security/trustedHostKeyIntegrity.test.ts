@@ -10,6 +10,14 @@ jest.mock('fs/promises', () => ({
   writeFile: jest.fn().mockResolvedValue(undefined),
   mkdir: jest.fn().mockResolvedValue(undefined),
 }));
+jest.mock('../../../storage/atomicJsonFile', () => ({
+  ...jest.requireActual('../../../storage/atomicJsonFile'),
+  writeFileAtomically: async (filePath: string, contents: string) => {
+    const mockedFs = jest.requireMock('fs/promises');
+    await mockedFs.mkdir(filePath.slice(0, filePath.lastIndexOf('/')), { recursive: true });
+    await mockedFs.writeFile(filePath, contents, 'utf-8');
+  },
+}));
 
 import * as fs from 'fs/promises';
 const mockReadFile = fs.readFile as jest.Mock;
@@ -54,7 +62,7 @@ describe('R2-1: trusted host keys cannot be planted in known_hosts.json', () => 
       }
       return knownHostsFile;
     });
-    hostKeys = new HostKeyManager(STORAGE_DIR, makeSecrets());
+    hostKeys = new HostKeyManager(STORAGE_DIR, makeSecrets(), 'test-environment');
   });
 
   it('does not trust an entry that was added to known_hosts.json directly', async () => {
@@ -118,7 +126,7 @@ describe('R2-1: trusted host keys cannot be planted in known_hosts.json', () => 
   it('keeps the trust across sessions and windows: a new instance on the same keychain agrees', async () => {
     await hostKeys.trust('prod.example.com', 22, TRUSTED_KEY);
 
-    const otherWindow = new HostKeyManager(STORAGE_DIR, makeSecrets());
+    const otherWindow = new HostKeyManager(STORAGE_DIR, makeSecrets(), 'test-environment');
 
     expect(await otherWindow.check('prod.example.com', 22, TRUSTED_KEY)).toBe('trusted');
     expect(await otherWindow.check('prod.example.com', 22, PLANTED_KEY)).toBe('changed');
@@ -159,14 +167,14 @@ describe('R2-1: trusted host keys cannot be planted in known_hosts.json', () => 
         knownHosts['[attacker.example.net]:22'] = { type: 'ssh-ed25519', key: PLANTED_KEY, addedAt: '2026-12-24' };
       });
 
-      const laterSession = new HostKeyManager(STORAGE_DIR, makeSecrets());
+      const laterSession = new HostKeyManager(STORAGE_DIR, makeSecrets(), 'test-environment');
       await laterSession.migrateKnownHosts();
 
       expect(await laterSession.check('attacker.example.net', 22, PLANTED_KEY)).toBe('unknown');
     });
 
     it('does not overwrite a key the keychain already holds for a host', async () => {
-      secretStore.set('fileferry.knownHost.[prod.example.com]:22', 'AAAAkeychainWins');
+      secretStore.set('fileferry.knownHost.test-environment.[prod.example.com]:22', 'AAAAkeychainWins');
 
       await hostKeys.migrateKnownHosts();
 

@@ -1,7 +1,7 @@
-import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { utils as ssh2Utils } from 'ssh2';
+import { JsonFileContents, readJsonFile, writeFileAtomically } from '../storage/atomicJsonFile';
 
 export type HostKeyStatus = 'trusted' | 'unknown' | 'changed';
 
@@ -25,8 +25,6 @@ export interface HostKeySecretStore {
   delete(key: string): Thenable<void>;
 }
 
-const KNOWN_HOSTS_MIGRATED_KEY = 'fileferry.knownHosts.migrated';
-
 /**
  * Trust-on-first-use store for SSH host keys.
  *
@@ -43,28 +41,43 @@ const KNOWN_HOSTS_MIGRATED_KEY = 'fileferry.knownHosts.migrated';
  *
  * Upgrade: the first use copies every entry of the existing file into
  * SecretStorage once and sets a marker; after the marker nothing in the file
- * can add trust. One secret per host (not one list) keeps two
- * windows from overwriting each other's additions.
+ * can add trust. A file that cannot be read leaves the upgrade open.
+ *
+ * SecretStorage is shared by local, WSL and Remote-SSH windows, the file is
+ * not (C-04). Marker and trusted keys therefore carry the environment's
+ * identifier: each environment is upgraded once, its file revokes only its
+ * own trust, and `localhost` may be a different server in each.
  *
  * Matching is by key material only: the stored `type` is descriptive and
  * ignored, so entries written by older versions (all typed `ssh-unknown`)
- * keep working. File writes are serialised through an in-process promise
- * chain so concurrent `trust()` calls cannot lose an entry to a load→write
- * race.
+ * keep working. Checks and trusts run one at a time through an in-process
+ * promise chain, so concurrent `trust()` calls cannot lose an entry to a
+ * load→write race and a check never sees half of a trust. Two windows
+ * trusting different hosts at the same moment can still lose one entry of
+ * the file; that host is asked about again.
  */
 export class HostKeyManager {
   private readonly filePath: string;
-  private writeQueue: Promise<void> = Promise.resolve();
-  private migration: Promise<void> | null = null;
+  private queue: Promise<unknown> = Promise.resolve();
+  private migration: Promise<boolean> | null = null;
 
-  constructor(storageDir: string, private readonly secrets: HostKeySecretStore) {
+  constructor(
+    storageDir: string,
+    private readonly secrets: HostKeySecretStore,
+    /** See `environmentIdentifier`. */
+    private readonly environmentId: string
+  ) {
     this.filePath = path.join(storageDir, 'known_hosts.json');
   }
 
   async check(host: string, port: number, key: string): Promise<HostKeyStatus> {
     await this.migrateKnownHosts();
-    const trustedKey = await this.secrets.get(this.secretKey(host, port));
+    return this.enqueue(() => this.checkStoredKey(host, port, key));
+  }
 
+  private async checkStoredKey(host: string, port: number, key: string): Promise<HostKeyStatus> {
+    const secretKey = this.secretKey(this.hostId(host, port));
+    const trustedKey = await this.secrets.get(secretKey);
     if (trustedKey === undefined) {
       return 'unknown';
     }
@@ -72,9 +85,14 @@ export class HostKeyManager {
     // entry from known_hosts.json is the documented way to be asked again.
     // Once seen, the removal is final: the keychain entry goes too, so
     // writing the old entry back into the file cannot restore the trust.
-    const mirroredHosts = await this.load();
-    if (mirroredHosts[this.hostId(host, port)] === undefined) {
-      await this.secrets.delete(this.secretKey(host, port));
+    const contents = await this.readKnownHosts();
+    if (contents.hosts === null) {
+      // Damaged or unreadable: whether the entry is still there cannot be
+      // told, so ask, but keep the trust for when the file is readable (C-11).
+      return 'unknown';
+    }
+    if (contents.hosts[this.hostId(host, port)] === undefined) {
+      await this.secrets.delete(secretKey);
       return 'unknown';
     }
     return trustedKey === key ? 'trusted' : 'changed';
@@ -87,55 +105,72 @@ export class HostKeyManager {
    * to call any number of times, and from several windows at once (they all
    * copy the same values).
    */
-  migrateKnownHosts(): Promise<void> {
+  async migrateKnownHosts(): Promise<void> {
     if (this.migration === null) {
       const migration = this.runMigration();
-      // A failed attempt (keychain unavailable) is retried on the next call.
-      migration.catch(() => {
+      // An attempt that failed (keychain unavailable) or could not read the
+      // file is repeated on the next call.
+      const repeatOnNextCall = (): void => {
         if (this.migration === migration) {
           this.migration = null;
         }
-      });
+      };
+      migration.then(completed => { if (!completed) { repeatOnNextCall(); } }, repeatOnNextCall);
       this.migration = migration;
     }
-    return this.migration;
+    await this.migration;
   }
 
-  private async runMigration(): Promise<void> {
-    if (await this.secrets.get(KNOWN_HOSTS_MIGRATED_KEY) !== undefined) {
-      return;
+  /** Resolves to whether the upgrade is complete. */
+  private async runMigration(): Promise<boolean> {
+    const markerKey = `fileferry.knownHosts.migrated.${this.environmentId}`;
+    if (await this.secrets.get(markerKey) !== undefined) {
+      return true;
     }
-    const hosts = await this.load();
+    const { hosts } = await this.readKnownHosts();
+    if (hosts === null) {
+      return false;
+    }
     for (const [hostId, entry] of Object.entries(hosts)) {
       if (typeof entry?.key !== 'string') {
         continue;
       }
-      const secretKey = `fileferry.knownHost.${hostId}`;
+      const secretKey = this.secretKey(hostId);
       if (await this.secrets.get(secretKey) === undefined) {
         await this.secrets.store(secretKey, entry.key);
       }
     }
-    await this.secrets.store(KNOWN_HOSTS_MIGRATED_KEY, '1');
+    await this.secrets.store(markerKey, '1');
+    return true;
   }
 
   async trust(host: string, port: number, key: string): Promise<void> {
     await this.migrateKnownHosts();
-    // The verdict-bearing record first; the file below is only its mirror.
-    await this.secrets.store(this.secretKey(host, port), key);
-
-    const write = this.writeQueue.then(async () => {
-      const hosts = await this.load();
+    return this.enqueue(async () => {
+      const contents = await this.readKnownHosts();
+      if (contents.state === 'unreadable') {
+        // Writing now would replace every other host's entry.
+        throw contents.error;
+      }
+      const hosts = contents.hosts ?? {};
       hosts[this.hostId(host, port)] = {
         type: this.keyType(key),
         key,
         addedAt: new Date().toISOString().slice(0, 10),
       };
-      await fs.mkdir(path.dirname(this.filePath), { recursive: true });
-      await fs.writeFile(this.filePath, JSON.stringify(hosts, null, 2), 'utf-8');
+      // The file first: a keychain entry without its line in the file reads
+      // as a revoked host, and another window checking in between would
+      // delete it. The other way round that window only asks.
+      await writeFileAtomically(this.filePath, JSON.stringify(hosts, null, 2));
+      await this.secrets.store(this.secretKey(this.hostId(host, port)), key);
     });
-    // Keep the chain alive even if this write fails; the caller still sees the rejection.
-    this.writeQueue = write.catch(() => undefined);
-    return write;
+  }
+
+  private enqueue<Result>(operation: () => Promise<Result>): Promise<Result> {
+    const result = this.queue.then(operation);
+    // Keep the chain alive even if this one fails; the caller still sees the rejection.
+    this.queue = result.catch(() => undefined);
+    return result;
   }
 
   getFingerprint(key: string): string {
@@ -155,16 +190,18 @@ export class HostKeyManager {
     return `[${host}]:${port}`;
   }
 
-  private secretKey(host: string, port: number): string {
-    return `fileferry.knownHost.${this.hostId(host, port)}`;
+  private secretKey(hostId: string): string {
+    return `fileferry.knownHost.${this.environmentId}.${hostId}`;
   }
 
-  private async load(): Promise<KnownHosts> {
-    try {
-      const raw = await fs.readFile(this.filePath, 'utf-8');
-      return JSON.parse(raw) as KnownHosts;
-    } catch {
-      return {};
+  /** `hosts` is null when the file exists but does not tell which hosts it lists. */
+  private async readKnownHosts(): Promise<JsonFileContents & { hosts: KnownHosts | null }> {
+    const contents = await readJsonFile(this.filePath);
+    if (contents.state === 'missing') {
+      return { ...contents, hosts: {} };
     }
+    const isObject = contents.state === 'read' &&
+      typeof contents.value === 'object' && contents.value !== null && !Array.isArray(contents.value);
+    return { ...contents, hosts: isObject ? contents.value as KnownHosts : null };
   }
 }

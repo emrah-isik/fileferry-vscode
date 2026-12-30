@@ -4,6 +4,14 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 
 jest.mock('fs/promises');
+jest.mock('../../../storage/atomicJsonFile', () => ({
+  ...jest.requireActual('../../../storage/atomicJsonFile'),
+  writeFileAtomically: async (filePath: string, contents: string) => {
+    const mockedFs = jest.requireMock('fs/promises');
+    await mockedFs.mkdir(filePath.slice(0, filePath.lastIndexOf('/')), { recursive: true });
+    await mockedFs.writeFile(filePath, contents, 'utf-8');
+  },
+}));
 
 const STORAGE_DIR = '/fake/global-storage';
 
@@ -22,9 +30,9 @@ describe('HostKeyManager', () => {
       get: async (key: string) => secretStore.get(key),
       store: async (key: string, value: string) => { secretStore.set(key, value); },
       delete: async (key: string) => { secretStore.delete(key); },
-    });
+    }, 'test-environment');
     // Default: no known_hosts file exists yet
-    (fs.readFile as jest.Mock).mockRejectedValue(new Error('ENOENT'));
+    (fs.readFile as jest.Mock).mockRejectedValue(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
     (fs.mkdir as jest.Mock).mockResolvedValue(undefined);
     (fs.writeFile as jest.Mock).mockResolvedValue(undefined);
   });
@@ -111,7 +119,7 @@ describe('HostKeyManager', () => {
       // Make the fake file system stateful: each write becomes the next read
       let stored: string | null = null;
       (fs.readFile as jest.Mock).mockImplementation(async () => {
-        if (stored === null) { throw new Error('ENOENT'); }
+        if (stored === null) { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); }
         return stored;
       });
       (fs.writeFile as jest.Mock).mockImplementation(async (_path: string, data: string) => {
