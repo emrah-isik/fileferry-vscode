@@ -41,7 +41,9 @@ function comparablePath(filePath: string): string {
 export class PrivateTempDirectory {
   private rootPromise: Promise<string> | null = null;
   private rootPath: string | null = null;
-  private readonly keptPaths = new Set<string>();
+  // Kept path to the number of the keep() call that marked it last.
+  private readonly keptPaths = new Map<string, number>();
+  private keepCount = 0;
 
   private root(): Promise<string> {
     if (this.rootPromise === null) {
@@ -95,14 +97,26 @@ export class PrivateTempDirectory {
     return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
   }
 
-  /** The file holds something that exists nowhere else: do not remove it. */
-  keep(filePath: string): void {
-    this.keptPaths.add(comparablePath(filePath));
+  /**
+   * The file holds something that exists nowhere else: do not remove it.
+   * Returns a mark for `release()`.
+   */
+  keep(filePath: string): number {
+    this.keepCount += 1;
+    this.keptPaths.set(comparablePath(filePath), this.keepCount);
+    return this.keepCount;
   }
 
-  /** Undo `keep()`: the file is an ordinary temporary copy again. */
-  release(filePath: string): void {
-    this.keptPaths.delete(comparablePath(filePath));
+  /**
+   * Undo `keep()`: the file is an ordinary temporary copy again. With a mark,
+   * only if no later `keep()` marked the file since: an upload that finishes
+   * late says nothing about the edits of a newer save (register B-06).
+   */
+  release(filePath: string, mark?: number): void {
+    const keptPath = comparablePath(filePath);
+    if (mark === undefined || this.keptPaths.get(keptPath) === mark) {
+      this.keptPaths.delete(keptPath);
+    }
   }
 
   private isKept(filePath: string): boolean {
