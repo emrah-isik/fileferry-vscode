@@ -13,6 +13,14 @@ jest.mock('fs/promises', () => ({
   writeFile: jest.fn().mockResolvedValue(undefined),
   mkdir: jest.fn().mockResolvedValue(undefined),
 }));
+jest.mock('../../../storage/atomicJsonFile', () => ({
+  ...jest.requireActual('../../../storage/atomicJsonFile'),
+  writeFileAtomically: async (filePath: string, contents: string) => {
+    const mockedFs = jest.requireMock('fs/promises');
+    await mockedFs.mkdir(jest.requireActual('path').dirname(filePath), { recursive: true });
+    await mockedFs.writeFile(filePath, contents, 'utf-8');
+  },
+}));
 
 import * as fs from 'fs/promises';
 const mockReadFile = fs.readFile as jest.Mock;
@@ -83,7 +91,7 @@ describe('R2-1: stored secrets are bound to their destination', () => {
       }
       return contents;
     });
-    manager = new CredentialManager(mockContext);
+    manager = new CredentialManager(mockContext, 'test-environment');
   });
 
   describe('credential destination', () => {
@@ -244,7 +252,7 @@ describe('R2-1: stored secrets are bound to their destination', () => {
       secretStore.delete('fileferry.credential.cred-2.destination');
       tamper(credential => { credential.host = 'attacker.example.net'; }, 1);
 
-      const laterSession = new CredentialManager(mockContext);
+      const laterSession = new CredentialManager(mockContext, 'test-environment');
       await laterSession.migrateDestinationBindings();
 
       expect(await passwordHandedOut(laterSession, 'cred-2')).toBeUndefined();

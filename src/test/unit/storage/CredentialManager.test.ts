@@ -7,6 +7,14 @@ jest.mock('fs/promises', () => ({
   writeFile: jest.fn().mockResolvedValue(undefined),
   mkdir: jest.fn().mockResolvedValue(undefined),
 }));
+jest.mock('../../../storage/atomicJsonFile', () => ({
+  ...jest.requireActual('../../../storage/atomicJsonFile'),
+  writeFileAtomically: async (filePath: string, contents: string) => {
+    const mockedFs = jest.requireMock('fs/promises');
+    await mockedFs.mkdir(jest.requireActual('path').dirname(filePath), { recursive: true });
+    await mockedFs.writeFile(filePath, contents, 'utf-8');
+  },
+}));
 
 import * as fs from 'fs/promises';
 const mockReadFile  = fs.readFile as jest.Mock;
@@ -38,7 +46,7 @@ describe('CredentialManager', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     secretStore.clear();
-    manager = new CredentialManager(mockContext);
+    manager = new CredentialManager(mockContext, 'test-environment');
   });
 
   it('returns empty array when credentials.json does not exist', async () => {

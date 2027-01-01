@@ -92,7 +92,7 @@ describe('VscodeHostKeyProvider — driven the way ssh2 drives it', () => {
     mockHostKeyManager.trust.mockResolvedValue(undefined);
     log = jest.fn();
     context = { promptOpened: jest.fn() };
-    provider = new VscodeHostKeyProvider(new HostKeyManager('/storage', { get: jest.fn(), store: jest.fn(), delete: jest.fn() }), log);
+    provider = new VscodeHostKeyProvider(new HostKeyManager('/storage', { get: jest.fn(), store: jest.fn(), delete: jest.fn() }, 'test-environment'), log);
   });
 
   const verify = (key: Buffer) =>
