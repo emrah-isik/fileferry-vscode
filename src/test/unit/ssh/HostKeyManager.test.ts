@@ -15,7 +15,14 @@ describe('HostKeyManager', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    manager = new HostKeyManager(STORAGE_DIR);
+    // A fresh, empty keychain per test: the first check migrates whatever the
+    // mocked known_hosts.json holds, as an upgrade from 0.16.1 would.
+    const secretStore = new Map<string, string>();
+    manager = new HostKeyManager(STORAGE_DIR, {
+      get: async (key: string) => secretStore.get(key),
+      store: async (key: string, value: string) => { secretStore.set(key, value); },
+      delete: async (key: string) => { secretStore.delete(key); },
+    });
     // Default: no known_hosts file exists yet
     (fs.readFile as jest.Mock).mockRejectedValue(new Error('ENOENT'));
     (fs.mkdir as jest.Mock).mockResolvedValue(undefined);
