@@ -29,14 +29,29 @@ describe('atomicJsonFile', () => {
     let writing = true;
     const writes = (async () => {
       for (let count = 0; count < 10; count++) {
-        await writeFileAtomically(filePath, contents);
+        await writeFileAtomically(filePath, contents).catch((error: unknown) => {
+          // Windows refuses to replace an open file, and this reader hardly
+          // ever closes it: a write may give up, but must not leave half a file.
+          if (process.platform !== 'win32') {
+            throw error;
+          }
+        });
       }
-      writing = false;
-    })();
+    })().finally(() => { writing = false; });
     while (writing) {
       expect((await readJsonFile(filePath)).state).toBe('read');
     }
     await writes;
+  });
+
+  it('waits for a reader that has the file open for a moment', async () => {
+    await writeFileAtomically(filePath, '"old"');
+    const reader = await fs.open(filePath, 'r');
+    setTimeout(() => void reader.close(), 50);
+
+    await writeFileAtomically(filePath, '"new"');
+
+    expect(await fs.readFile(filePath, 'utf-8')).toBe('"new"');
   });
 
   (process.platform === 'win32' ? it.skip : it)('keeps the permissions of the file it replaces', async () => {
