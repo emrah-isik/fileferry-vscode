@@ -10,6 +10,8 @@
 - Fix: deploy hooks are no longer deleted when the server is saved from the Connection tab of Deployment Settings (#38)
 - Fix (0.16.1): the editor tab menu entries no longer fail with `uris.map is not a function` (#41)
 - Fix (0.16.1): the editor entries are hidden in the left pane of a git diff (#42)
+- **0.16.2 (security):** SFTP uploads keep the file's permissions, and new files are created as 644 instead of 666; a stored password is only used for the destination it was saved for; trusted host keys live in the OS keychain; downloads stay inside the workspace; temporary copies of remote files are private
+- 0.16.2 fixes: an upload to a full disk no longer empties the live file; Remote Files reconnects after the server closed the connection; Set as Default Server works from the context menu
 
 ---
 

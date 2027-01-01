@@ -2,6 +2,29 @@
 
 All notable changes to FileFerry will be documented in this file.
 
+## [0.16.2] - 2027-01-02
+
+A security and reliability release. Update soon if you use FileFerry on a shared machine, or deploy over SFTP to a server with other accounts on it. Stored passwords and trusted hosts are carried over on first start, with nothing to enter again.
+
+### Security
+
+- **Files uploaded over SFTP are no longer writable by every account on the server.** Every upload used to leave the file as `666`. An upload now keeps the permissions of the file it replaces, a new file is created as `644`, and **Duplicate** gives the copy the permissions of its source. Files an earlier version left as `666` keep that mode until you change it, because existing permissions are kept: check your servers once, for example with `find /var/www -type f -perm 666`. Over FTP the server decides, as before.
+- **A stored password or passphrase is only used for the destination it was saved for.** The host, port and user are now kept in the OS keychain next to the secret. If they are changed anywhere other than the SSH Credentials screen, FileFerry does not use the secret, names the saved and the current destination, and waits until you check them and click **Save**.
+- **Trusted host keys are kept in the OS keychain.** Adding or changing an entry in `known_hosts.json` no longer makes a host trusted. Removing one still makes FileFerry ask again.
+- **Download to Workspace stays inside the workspace.** A remote path or a mapping that leads out of the workspace folder now opens a save dialog instead of writing there without asking.
+- **Remote Files commands act only on what the panel lists.** A command started by another extension could show one file in the delete prompt and delete another. Paths the panel has not listed are refused, and the delete, rename, duplicate, move and permissions prompts show the full remote path.
+- **Temporary copies of remote files are private.** They now live in a folder per window that only your user account can read, and are removed when you close the editor tab or the window. A copy whose save did not reach the server is kept.
+- **Dependencies:** `basic-ftp` 6.2.6 fixes three problems a hostile FTP server or an unusual password could trigger; `brace-expansion` is patched as well.
+
+### Fixed
+
+- **An upload to a full disk no longer empties the live file.** When an SFTP server could not store the data, FileFerry replaced the live file with an empty or cut-off one and reported success. It now checks the stored size first, keeps the live file and reports *Upload incomplete*. Where the folder refuses new files and FileFerry has to overwrite directly, it can only report the damage.
+- **Remote Files reconnects after the server closed the connection.** Saving an open remote file and **Refresh Remote Browser** kept failing, also once the server was back, until you ran Disconnect Remote Browser or left the panel unused for five minutes.
+- **Right-click, Set as Default Server works.** It wrote a wrong value to `fileferry.json`, and uploads then failed with *Default server not found*. If that happened to you, click the server once to repair the file.
+- **Switching the default server can no longer send a panel command to the wrong server.** Until the new server is listed, commands on the old rows are refused.
+- **Saving a remote file after changing its language mode uploads again** instead of doing nothing.
+- **Deployment Settings shows why a credential could not be used.** When the OS keychain could not be read, Test Connection stayed on *Connecting...*, and Browse and jump hosts reported the credential as missing.
+
 ## [0.16.1] - 2026-11-23
 
 ### Fixed

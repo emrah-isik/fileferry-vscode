@@ -5,7 +5,7 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/emrah-isik/fileferry-vscode/ci.yml?branch=main&label=CI)](https://github.com/emrah-isik/fileferry-vscode/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/emrah-isik/fileferry-vscode)](./LICENSE)
 
-Git-aware SFTP/FTP deploy for VS Code and Cursor: deploy what changed, confirm before every upload, credentials in your OS keychain and never in a config file. Works with modern OpenSSH out of the box, over SFTP, FTP, or FTPS, without leaving the editor.
+Git-aware SFTP/FTP deploy for VS Code and Cursor: deploys what changed, asks before it uploads, and keeps credentials in your OS keychain, never in a config file. Works with modern OpenSSH out of the box, over SFTP, FTP, or FTPS, without leaving the editor.
 
 Right-click changed files in the Source Control panel and pick **FileFerry: Upload**, or open the **FileFerry → Changed Files** view, select files, and press `Alt+U`. No config file juggling, no manual path entry: just deploy what git knows you changed.
 
@@ -15,7 +15,7 @@ Right-click changed files in the Source Control panel and pick **FileFerry: Uplo
 
 - **Deploy what changed**: git-aware upload from the FileFerry Changed Files view or the Source Control panel; deploy exactly the files you edited, nothing more
 - **Credentials never on disk**: passwords and keys live in the OS keychain (macOS Keychain, Windows Credential Manager, Linux libsecret); your `.vscode/fileferry.json` is safe to commit
-- **Confirm before every deploy**: no silent uploads; you always see what will be sent before it goes
+- **Asks before it uploads**: the prompt names the server and the number of files; you can switch it off per server, and deploys that delete files or run hooks always ask
 - **Full visibility**: dry run mode, upload history, and file date guard mean you always know what happened and why
 - **Modern SSH**: works with your existing `~/.ssh/config` aliases (including `ProxyJump`), OpenSSH 8.8+, 1Password agent, PEM keys, keyboard-interactive 2FA, and SSH jump hosts (single or chained, with 2FA on any hop) out of the box
 
@@ -56,7 +56,7 @@ Two ways to deploy what you've changed:
 
 ![SCM context menu](https://raw.githubusercontent.com/emrah-isik/fileferry-vscode/main/resources/readme/fileferry_scm_context_menu.png)
 
-FileFerry asks before every deploy. Upload to multiple servers at once with `Shift+Alt+U`.
+FileFerry asks before it uploads, unless you chose **Upload, don't ask again** for that server. Upload to multiple servers at once with `Shift+Alt+U`.
 
 ![Upload confirmation](https://raw.githubusercontent.com/emrah-isik/fileferry-vscode/main/resources/readme/fileferry_scm_upload_confirmation.png)
 
