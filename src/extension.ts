@@ -57,6 +57,7 @@ import { uploadChangedFilesSelection } from './commands/uploadChangedFilesSelect
 import { uploadChangedFilesOnlyNewer } from './commands/uploadChangedFilesOnlyNewer';
 import { connectProviderRegistry } from './ssh/connectProviders';
 import { HostKeyManager } from './ssh/HostKeyManager';
+import { createHopCredentialResolver } from './ssh/hopCredentialResolver';
 import { environmentIdentifier } from './storage/environmentIdentifier';
 import { JumpHostPool } from './ssh/JumpHostPool';
 import { VscodeHostKeyProvider, VscodeKeyboardInteractiveProvider } from './ssh/vscodeConnectProviders';
@@ -160,13 +161,7 @@ export function activate(context: vscode.ExtensionContext): void {
     hostKey: new VscodeHostKeyProvider(hostKeyManager, sshLog),
     jumpHosts: {
       pool: jumpHostPool,
-      resolveCredential: async (id) => {
-        try {
-          return await credentialManager.getWithSecret(id);
-        } catch {
-          return null; // deleted credential → chainConnect reports "no longer exists"
-        }
-      },
+      resolveCredential: createHopCredentialResolver(credentialManager),
     },
     log: sshLog,
     warn: (message) => {

@@ -688,9 +688,30 @@ describe('DeploymentSettingsPanel message handling', () => {
     (mockCredentialManager.getWithSecret as jest.Mock).mockRejectedValue(new Error('Not found'));
     DeploymentSettingsPanel.createOrShow(mockContext, dependencies());
     await messageHandler({ command: 'browseDirectory', credentialId: 'bad-id', startPath: '/' });
-    expect(mockWebview.postMessage).toHaveBeenCalledWith(expect.objectContaining({
+    expect(mockWebview.postMessage).toHaveBeenCalledWith({
       command: 'browseError',
-    }));
+      message: 'Credential not found. Save the server first.',
+    });
+  });
+
+  // Register C-15: a stored secret can be refused, and the keychain can fail.
+  describe('when the stored secret of an existing credential cannot be used', () => {
+    const refusal = 'Credential "Prod SSH" was changed outside FileFerry';
+
+    beforeEach(() => {
+      (mockCredentialManager.getWithSecret as jest.Mock).mockRejectedValue(new Error(refusal));
+      DeploymentSettingsPanel.createOrShow(mockContext, dependencies());
+    });
+
+    it.each(['testConnection', 'detectTimeOffset'])('%s ends with the reason instead of staying on "Connecting"', async (command) => {
+      await messageHandler({ command, server: { id: 'srv-1', type: 'sftp', credentialId: 'cred-1', rootPath: '/var/www' } });
+      expect(mockWebview.postMessage).toHaveBeenCalledWith({ command: 'testResult', success: false, message: refusal });
+    });
+
+    it('browseDirectory gives the reason, not "Credential not found"', async () => {
+      await messageHandler({ command: 'browseDirectory', credentialId: 'cred-1', startPath: '/' });
+      expect(mockWebview.postMessage).toHaveBeenCalledWith({ command: 'browseError', message: refusal });
+    });
   });
 
   it('browseDirectory: includes symlinked directories in picker', async () => {

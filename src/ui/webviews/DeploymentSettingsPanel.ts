@@ -7,6 +7,7 @@ import { createTransferService } from '../../transferServiceFactory';
 import { toConnectTarget } from '../../connectTarget';
 import { generateId } from '../../utils/uuid';
 import { ProjectServer, HookCommand } from '../../models/ProjectConfig';
+import type { SshCredentialWithSecret } from '../../models/SshCredential';
 import { ServerType } from '../../types';
 import { validateProjectServer, validateMappings, normalizeMappings } from '../../utils/validation';
 import { TimeOffsetDetector } from '../../services/TimeOffsetDetector';
@@ -524,7 +525,10 @@ export class DeploymentSettingsPanel {
       return;
     }
 
-    const credential = await this.dependencies.credentialManager.getWithSecret(server.credentialId);
+    const credential = await this.getCredentialForTest(server.credentialId);
+    if (!credential) {
+      return;
+    }
 
     // FTP/FTPS only supports password authentication
     const isFtp = server.type !== 'sftp';
@@ -597,13 +601,26 @@ export class DeploymentSettingsPanel {
     }
   }
 
+  /** Null when the secret cannot be used (refused, keychain unavailable); the reason is then the test result. */
+  private async getCredentialForTest(credentialId: string): Promise<SshCredentialWithSecret | null> {
+    try {
+      return await this.dependencies.credentialManager.getWithSecret(credentialId);
+    } catch (err: unknown) {
+      this.panel.webview.postMessage({ command: 'testResult', success: false, message: (err as Error).message });
+      return null;
+    }
+  }
+
   private async handleDetectTimeOffset(server: { id?: string; type?: string; credentialId?: string }): Promise<void> {
     if (!server?.credentialId) {
       this.panel.webview.postMessage({ command: 'testResult', success: false, message: 'Credential must be selected' });
       return;
     }
 
-    const credential = await this.dependencies.credentialManager.getWithSecret(server.credentialId);
+    const credential = await this.getCredentialForTest(server.credentialId);
+    if (!credential) {
+      return;
+    }
     const serverType = (server.type ?? 'sftp') as ServerType;
     const service = createTransferService(serverType);
     try {
@@ -679,8 +696,12 @@ export class DeploymentSettingsPanel {
     let credential;
     try {
       credential = await this.dependencies.credentialManager.getWithSecret(credentialId);
-    } catch {
-      this.panel.webview.postMessage({ command: 'browseError', message: 'Credential not found. Save the server first.' });
+    } catch (err: unknown) {
+      const credentials = await this.dependencies.credentialManager.getAll();
+      const message = credentials.some(candidate => candidate.id === credentialId)
+        ? (err as Error).message
+        : 'Credential not found. Save the server first.';
+      this.panel.webview.postMessage({ command: 'browseError', message });
       return;
     }
 
