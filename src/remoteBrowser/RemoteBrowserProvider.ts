@@ -136,6 +136,17 @@ export class RemoteBrowserProvider implements vscode.TreeDataProvider<RemoteFile
     return this.listedItems.get(remotePath);
   }
 
+  /**
+   * False while the panel still shows the rows and path of one server and
+   * operations already go to another: from a change of the default server
+   * until the new server is listed (register N-1). True when nothing is
+   * listed; commands then have no row or path to act on.
+   */
+  async showsDefaultServer(): Promise<boolean> {
+    return this.listedServerId === null
+      || this.listedServerId === await this.connection.getDefaultServerId();
+  }
+
   private rememberListing(parentPath: string, items: RemoteFileItem[]): void {
     const serverId = this.connection.getCurrentServerId();
     if (serverId !== this.listedServerId) {

@@ -81,6 +81,28 @@ export function resolveListedTarget(
 }
 
 /**
+ * Wraps a panel command that acts on a listed row or on the panel's current
+ * path. Those belong to the server that was listed, while the connection
+ * follows the default server, so after a switch the command would act on the
+ * same path of a different server. It is refused until the panel has caught up.
+ */
+export function onCurrentListing<Arguments extends unknown[], Result>(
+  panel: { showsDefaultServer(): Promise<boolean> },
+  command: (...commandArguments: Arguments) => Result | Promise<Result>
+): (...commandArguments: Arguments) => Promise<Result | undefined> {
+  return async (...commandArguments) => {
+    if (!(await panel.showsDefaultServer())) {
+      vscode.window.showErrorMessage(
+        'FileFerry: The default server has changed and the Remote Files panel still shows the previous server. ' +
+        'Nothing was done. Wait for the panel to load or refresh it, then try again.'
+      );
+      return undefined;
+    }
+    return command(...commandArguments);
+  };
+}
+
+/**
  * Drop any target whose path sits under another selected directory's path.
  * Deleting the ancestor removes its descendants with it, so acting on a
  * descendant afterwards would fail — and counting it would make the
