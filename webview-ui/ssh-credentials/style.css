@@ -401,3 +401,19 @@ code {
   opacity: 0.35;
   cursor: default;
 }
+
+/* R2-1: credential changed outside FileFerry; stored secret withheld until saved. */
+.destination-change-notice {
+  margin-bottom: 14px;
+  padding: 8px 12px;
+  border-radius: 3px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  background: var(--vscode-inputValidation-warningBackground, rgba(255, 204, 0, 0.1));
+  border-left: 3px solid var(--vscode-inputValidation-warningBorder, #fc0);
+}
+
+.destination-change-notice .notice-action {
+  margin-top: 6px;
+  color: var(--vscode-descriptionForeground);
+}

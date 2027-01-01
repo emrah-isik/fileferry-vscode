@@ -110,6 +110,31 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(output);
 
   const credentialManager = new CredentialManager(context);
+  // R2-1: record the destination of credentials stored by an older version
+  // now, at upgrade time, not at whatever moment they are first used.
+  credentialManager.migrateDestinationBindings().catch(err => {
+    output.appendLine(`[warn] Could not record credential destinations: ${err instanceof Error ? err.message : String(err)}`);
+  });
+  // A withheld secret always reaches the user with the way to resolve it,
+  // whatever the failing operation reports itself. One notification per
+  // credential at a time: a deploy touches the credential several times.
+  const credentialsWithOpenRefusal = new Set<string>();
+  context.subscriptions.push(credentialManager.onDidWithholdSecret((event) => {
+    if (credentialsWithOpenRefusal.has(event.id)) {
+      return;
+    }
+    credentialsWithOpenRefusal.add(event.id);
+    output.appendLine(`[warn] ${event.message}`);
+    vscode.window.showWarningMessage(`FileFerry: ${event.message}`, 'Open SSH Credentials').then(
+      (choice) => {
+        credentialsWithOpenRefusal.delete(event.id);
+        if (choice === 'Open SSH Credentials') {
+          void vscode.commands.executeCommand('fileferry.openCredentials', event.id);
+        }
+      },
+      () => credentialsWithOpenRefusal.delete(event.id)
+    );
+  }));
   const configManager = new ProjectConfigManager();
 
   // Every SSH connect (deploys, Test Connection, Remote Files, …) reads these

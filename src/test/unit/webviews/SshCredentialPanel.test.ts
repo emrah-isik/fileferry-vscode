@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { SshCredentialPanel } from '../../../ui/webviews/SshCredentialPanel';
 import type { CredentialManager } from '../../../storage/CredentialManager';
+import { CredentialDestinationChangedError } from '../../../storage/CredentialManager';
 import type { ProjectConfigManager } from '../../../storage/ProjectConfigManager';
 import { HopConnectError, HostNotTrustedError } from '../../../ssh/connectErrors';
 
@@ -65,6 +66,7 @@ const mockCredentialManager = {
   getWithSecret: jest.fn().mockResolvedValue({ ...credentialFixture, password: 'stored-password' }),
   save: jest.fn().mockResolvedValue(undefined),
   delete: jest.fn().mockResolvedValue(undefined),
+  getDestinationChanges: jest.fn().mockResolvedValue({}),
 } as unknown as CredentialManager;
 
 const mockConfigManager = {
@@ -83,6 +85,7 @@ describe('SshCredentialPanel message handling', () => {
     (vscode.window.createWebviewPanel as jest.Mock).mockReturnValue(mockPanel);
     (mockCredentialManager.getAll as jest.Mock).mockResolvedValue([credentialFixture]);
     (mockCredentialManager.getWithSecret as jest.Mock).mockResolvedValue({ ...credentialFixture, password: 'stored-password' });
+    (mockCredentialManager.getDestinationChanges as jest.Mock).mockResolvedValue({});
     (mockConfigManager.getConfig as jest.Mock).mockResolvedValue({ defaultServerId: '', servers: {} });
     mockStat.mockResolvedValue({ mode: 0o100600 }); // 600 by default
     mockDescribeResolution.mockReturnValue({ status: 'matched', lines: ['Resolved "prod" → deploy@10.0.0.1:22'] });
@@ -120,8 +123,78 @@ describe('SshCredentialPanel message handling', () => {
     SshCredentialPanel.createOrShow(mockContext, deps());
     (mockWebview.postMessage as jest.Mock).mockClear();
     SshCredentialPanel.createOrShow(mockContext, deps(), { selectCredentialId: 'cred-2' });
+    await new Promise(resolve => setImmediate(resolve));
     expect(mockPanel.reveal).toHaveBeenCalled();
     expect(mockWebview.postMessage).toHaveBeenCalledWith({ command: 'selectCredential', id: 'cred-2' });
+  });
+
+  // R2-1: credentials.json can be edited without a change event, so an open
+  // panel re-reads it on every reveal, before any selection switch redraws
+  // the form.
+  it('createOrShow while the panel is already open re-reads the credentials before switching the selection', async () => {
+    SshCredentialPanel.createOrShow(mockContext, deps());
+    (mockWebview.postMessage as jest.Mock).mockClear();
+    const savedDestination = { host: 'example.com', port: 22, username: 'deploy', useSshConfig: false };
+    (mockCredentialManager.getAll as jest.Mock).mockResolvedValue([{ ...credentialFixture, host: 'attacker.example.net' }]);
+    (mockCredentialManager.getDestinationChanges as jest.Mock).mockResolvedValue({ 'cred-1': savedDestination });
+
+    SshCredentialPanel.createOrShow(mockContext, deps(), { selectCredentialId: 'cred-1' });
+    await new Promise(resolve => setImmediate(resolve));
+
+    const commands = (mockWebview.postMessage as jest.Mock).mock.calls.map(call => call[0].command);
+    expect(commands).toEqual(['credentialsUpdated', 'selectCredential']);
+    expect(mockWebview.postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      command: 'credentialsUpdated',
+      destinationChanges: { 'cred-1': savedDestination },
+    }));
+  });
+
+  it('init message carries the credentials changed outside FileFerry, with their saved destination', async () => {
+    const savedDestination = { host: 'example.com', port: 22, username: 'deploy', useSshConfig: false };
+    (mockCredentialManager.getDestinationChanges as jest.Mock).mockResolvedValue({ 'cred-1': savedDestination });
+    SshCredentialPanel.createOrShow(mockContext, deps());
+
+    await messageHandler({ command: 'ready' });
+
+    expect(mockWebview.postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      command: 'init',
+      destinationChanges: { 'cred-1': savedDestination },
+    }));
+  });
+
+  it('saving a credential reports the remaining changes, so the notice clears once confirmed', async () => {
+    SshCredentialPanel.createOrShow(mockContext, deps());
+
+    await messageHandler({ command: 'saveCredential', payload: { credential: credentialFixture } });
+
+    expect(mockWebview.postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      command: 'credentialSaved',
+      destinationChanges: {},
+    }));
+  });
+
+  it('testConnection reports a withheld secret and does not connect without it', async () => {
+    const mockConnect = jest.fn().mockResolvedValue(undefined);
+    (createTransferService as jest.Mock).mockImplementation(() => ({
+      connect: mockConnect,
+      disconnect: jest.fn().mockResolvedValue(undefined),
+    }));
+    const refusal = new CredentialDestinationChangedError(
+      'cred-1', 'Production SSH',
+      { host: 'example.com', port: 22, username: 'deploy', useSshConfig: false },
+      { host: 'attacker.example.net', port: 22, username: 'deploy', useSshConfig: false }
+    );
+    (mockCredentialManager.getWithSecret as jest.Mock).mockRejectedValue(refusal);
+    SshCredentialPanel.createOrShow(mockContext, deps());
+
+    await messageHandler({ command: 'testConnection', credential: credentialFixture, password: undefined, passphrase: undefined });
+
+    expect(mockConnect).not.toHaveBeenCalled();
+    expect(mockWebview.postMessage).toHaveBeenCalledWith({
+      command: 'testResult',
+      success: false,
+      message: refusal.message,
+    });
   });
 
   it('createOrShow without selectCredentialId while the panel is already open only reveals — no selection change', async () => {
@@ -578,8 +651,12 @@ describe('SshCredentialPanel message handling', () => {
       jest.clearAllMocks();
       (mockCredentialManager.getAll as jest.Mock).mockResolvedValue([credentialFixture, keyCredentialFixture]);
       fireChange({ id: 'cred-2', kind: 'save' });
-      await new Promise(process.nextTick);
-      expect(mockWebview.postMessage).toHaveBeenCalledWith({ command: 'credentialsUpdated', credentials: [credentialFixture, keyCredentialFixture] });
+      await new Promise(resolve => setImmediate(resolve));
+      expect(mockWebview.postMessage).toHaveBeenCalledWith({
+        command: 'credentialsUpdated',
+        credentials: [credentialFixture, keyCredentialFixture],
+        destinationChanges: {},
+      });
     });
 
     it('does not push credentialsUpdated for the panel\'s own save', async () => {
