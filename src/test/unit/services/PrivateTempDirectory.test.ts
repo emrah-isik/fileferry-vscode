@@ -131,6 +131,23 @@ describe('PrivateTempDirectory', () => {
     expect(fs.existsSync(filePath)).toBe(false);
   });
 
+  // Register B-06: two saves of one file can overlap.
+  it('releases for one save only while no later save has marked the file', async () => {
+    const filePath = await directory.write('browse', 'edits.php', 'unsaved work');
+    createdRoots.push(path.dirname(path.dirname(filePath)));
+
+    const firstSave = directory.keep(filePath);
+    const secondSave = directory.keep(filePath);
+
+    directory.release(filePath, firstSave);
+    await directory.remove(filePath);
+    expect(fs.existsSync(filePath)).toBe(true);
+
+    directory.release(filePath, secondSave);
+    await directory.remove(filePath);
+    expect(fs.existsSync(filePath)).toBe(false);
+  });
+
   it('dispose removes the whole folder when nothing is kept', async () => {
     const filePath = await directory.write('browse', 'a.txt', 'a');
     await directory.write('diff', 'b.txt', 'b');

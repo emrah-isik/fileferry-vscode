@@ -147,10 +147,11 @@ describe('remote-edit temporary file lifecycle (R2-4)', () => {
 
   describe('when a save is uploaded or not', () => {
     it('marks the copy as kept for the duration of the save and releases it after the upload', async () => {
+      mockTemp.keep.mockReturnValue(7);
       await saveCallback(document);
 
       expect(mockTemp.keep).toHaveBeenCalledWith(TEMP_PATH);
-      expect(mockTemp.release).toHaveBeenCalledWith(TEMP_PATH);
+      expect(mockTemp.release).toHaveBeenCalledWith(TEMP_PATH, 7);
       expect(mockTemp.keep.mock.invocationCallOrder[0]).toBeLessThan(mockConnection.uploadFile.mock.invocationCallOrder[0]);
       expect(mockTemp.release.mock.invocationCallOrder[0]).toBeGreaterThan(mockConnection.uploadFile.mock.invocationCallOrder[0]);
     });
@@ -179,5 +180,27 @@ describe('remote-edit temporary file lifecycle (R2-4)', () => {
 
       expect(mockTemp.keep).not.toHaveBeenCalled();
     });
+  });
+
+  // Register B-06: the first save is still uploading when a second one is
+  // refused. The first one's success must not lift the second one's mark.
+  it('an upload that finishes late does not release the copy a later save marked', async () => {
+    mockTemp.keep.mockReturnValueOnce(1).mockReturnValueOnce(2);
+    let finishFirstUpload: () => void = () => undefined;
+    const firstUploadStarted = new Promise<void>(started => {
+      mockConnection.uploadFile.mockImplementationOnce(() => {
+        started();
+        return new Promise<void>(finish => { finishFirstUpload = finish; });
+      });
+    });
+    const firstSave = saveCallback(document);
+    await firstUploadStarted;
+    mockConfigManager.getConfig.mockResolvedValue({ defaultServerId: 'server-1', servers: { Production: server }, dryRun: true });
+    await saveCallback(document);
+
+    finishFirstUpload();
+    await firstSave;
+
+    expect(mockTemp.release.mock.calls).toEqual([[TEMP_PATH, 1]]);
   });
 });

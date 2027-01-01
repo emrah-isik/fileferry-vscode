@@ -100,7 +100,7 @@ export class RemoteEditSaveListener {
     // From this save until an upload succeeds, the temporary file is the only
     // copy of these edits ("Your edits are saved locally at ..."): it must
     // survive closing the editor and closing the window.
-    privateTempDirectory.keep(document.uri.fsPath);
+    const keepMark = privateTempDirectory.keep(document.uri.fsPath);
 
     // Only a Manual save is a user gesture; files.autoSave saves (AfterDelay,
     // FocusOut) are background triggers whose connects must never prompt
@@ -110,7 +110,7 @@ export class RemoteEditSaveListener {
 
     const fileName = path.basename(session.remotePath);
     try {
-      await this.uploadBack(document, session, fileName, interactive);
+      await this.uploadBack(document, session, fileName, interactive, keepMark);
     } catch (err: unknown) {
       if (err instanceof InteractionRequiredError) {
         // Background save against an unverified host: fail fast with the
@@ -134,7 +134,8 @@ export class RemoteEditSaveListener {
     document: vscode.TextDocument,
     session: RemoteEditSession,
     fileName: string,
-    interactive: boolean
+    interactive: boolean,
+    keepMark: number
   ): Promise<void> {
     const { connection, configManager, output } = this.dependencies;
 
@@ -207,8 +208,9 @@ export class RemoteEditSaveListener {
       throw err; // handleSave shows the visible error
     }
 
-    // The server has the bytes now: an ordinary temporary copy again.
-    privateTempDirectory.release(document.uri.fsPath);
+    // The server has the bytes now: an ordinary temporary copy again, unless
+    // a newer save has marked it in the meantime.
+    privateTempDirectory.release(document.uri.fsPath, keepMark);
 
     await this.refreshSessionBaseline(document, session);
     vscode.window.setStatusBarMessage(`$(check) Uploaded ${fileName} → ${serverName}`, 3000);
