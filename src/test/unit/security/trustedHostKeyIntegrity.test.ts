@@ -14,7 +14,7 @@ jest.mock('../../../storage/atomicJsonFile', () => ({
   ...jest.requireActual('../../../storage/atomicJsonFile'),
   writeFileAtomically: async (filePath: string, contents: string) => {
     const mockedFs = jest.requireMock('fs/promises');
-    await mockedFs.mkdir(filePath.slice(0, filePath.lastIndexOf('/')), { recursive: true });
+    await mockedFs.mkdir(jest.requireActual('path').dirname(filePath), { recursive: true });
     await mockedFs.writeFile(filePath, contents, 'utf-8');
   },
 }));
