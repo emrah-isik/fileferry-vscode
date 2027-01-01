@@ -609,6 +609,18 @@ describe('SshCredentialPanel message handling', () => {
     expect(savedCredential.jumpHosts).toBeUndefined();
   });
 
+  // Register I-21: the front end replaces its notices with what this message carries.
+  it('cloneCredential keeps the "changed outside FileFerry" notice of other credentials', async () => {
+    const changes = { 'cred-2': { host: 'prod.example.com', port: 22, username: 'deploy', useSshConfig: false } };
+    (mockCredentialManager.getDestinationChanges as jest.Mock).mockResolvedValue(changes);
+    SshCredentialPanel.createOrShow(mockContext, deps());
+    await messageHandler({ command: 'cloneCredential', id: 'cred-1' });
+    expect(mockWebview.postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      command: 'credentialSaved',
+      destinationChanges: changes,
+    }));
+  });
+
   it('cloneCredential preserves jumpHosts (18a-2a, C4)', async () => {
     (mockCredentialManager.getWithSecret as jest.Mock).mockResolvedValue({
       ...credentialFixture,
