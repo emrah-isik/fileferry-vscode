@@ -4,6 +4,7 @@
 // saved for now lives next to the secret in SecretStorage, and the secret is
 // withheld when the file no longer matches it. (Trusted host keys, the other
 // half of R2-1: trustedHostKeyIntegrity.test.ts.)
+import * as path from 'path';
 import { CredentialManager, CredentialDestinationChangedError } from '../../../storage/CredentialManager';
 import { SshCredential } from '../../../models/SshCredential';
 
@@ -81,10 +82,10 @@ describe('R2-1: stored secrets are bound to their destination', () => {
     secretStore.clear();
     fileContents = new Map();
     mockWriteFile.mockImplementation(async (filePath: string, contents: string) => {
-      fileContents.set(String(filePath).split('/').pop() as string, contents);
+      fileContents.set(path.basename(String(filePath)), contents);
     });
     mockReadFile.mockImplementation(async (filePath: string) => {
-      const contents = fileContents.get(String(filePath).split('/').pop() as string);
+      const contents = fileContents.get(path.basename(String(filePath)));
       if (contents === undefined) {
         throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
       }
