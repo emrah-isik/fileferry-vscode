@@ -83,7 +83,7 @@ export async function duplicateRemoteItem(
   const defaultName = `${stem} copy${extension}`;
 
   const rawName = await vscode.window.showInputBox({
-    prompt: `Duplicate ${entry.name}`,
+    prompt: `Duplicate ${entry.remotePath}`,
     value: defaultName,
     valueSelection: [0, defaultName.length - extension.length],
     validateInput: validateRemoteEntryName,
@@ -214,7 +214,7 @@ async function duplicateSingleFolder(
   }
 
   const confirmed = await vscode.window.showWarningMessage(
-    `Duplicate "${entry.name}" → "${name}" — ${describeSnapshot(snapshot)}?`,
+    `Duplicate "${entry.remotePath}" → "${name}" — ${describeSnapshot(snapshot)}?`,
     {
       modal: true,
       detail: confirmationDetail(snapshot),

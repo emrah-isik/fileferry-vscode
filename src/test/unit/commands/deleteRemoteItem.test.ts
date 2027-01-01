@@ -223,7 +223,7 @@ describe('deleteRemoteItem', () => {
       await deleteRemoteItem([directoryItem, childItem], mockConnection as any, mockRefresh);
 
       expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(
-        expect.stringContaining('folder "logs"'),
+        expect.stringContaining('folder "/var/www/logs"'),
         expect.objectContaining({ modal: true }),
         'Delete',
       );

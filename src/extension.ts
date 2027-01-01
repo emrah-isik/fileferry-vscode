@@ -31,7 +31,7 @@ import { copyRemotePath } from './commands/copyRemotePath';
 import { downloadToWorkspace } from './commands/downloadToWorkspace';
 import { diffRemoteWithLocal } from './commands/diffRemoteWithLocal';
 import { deleteRemoteItem } from './commands/deleteRemoteItem';
-import { normalizeRemoteTargets } from './commands/remoteTargets';
+import { resolveListedTargets, resolveListedTarget } from './commands/remoteTargets';
 import { createRemoteFile } from './commands/createRemoteFile';
 import { createRemoteFolder } from './commands/createRemoteFolder';
 import { renameRemoteItem } from './commands/renameRemoteItem';
@@ -438,6 +438,15 @@ export function activate(context: vscode.ExtensionContext): void {
   // Remote File Browser
   const browserConnection = new RemoteBrowserConnection(credentialManager, configManager, output, jumpHostPool);
   const browserProvider = new RemoteBrowserProvider(browserConnection);
+  // Every fileferry.remoteBrowser.* command that acts on a row goes through
+  // these two (R2-2): the argument only names a path, and the target is the
+  // row the panel itself rendered for it.
+  const findListedItem = (remotePath: string): RemoteFileItem | undefined =>
+    browserProvider.findListedItem(remotePath);
+  const listedTargets = (clickedArgument: unknown, selectedArguments: unknown): RemoteFileItem[] =>
+    resolveListedTargets(clickedArgument, selectedArguments, findListedItem);
+  const listedTarget = (clickedArgument: unknown): RemoteFileItem | undefined =>
+    resolveListedTarget(clickedArgument, findListedItem);
 
   // The terminal dials its own raw ssh2 client through the same registry
   // providers (prompts, host keys, pool) as every SFTP connect.
@@ -548,34 +557,44 @@ export function activate(context: vscode.ExtensionContext): void {
 
     vscode.commands.registerCommand(
       'fileferry.remoteBrowser.openFile',
-      (entry) => openRemoteFile(entry, browserConnection, remoteEditSessionRegistry)
+      (argument: unknown) => {
+        const target = listedTarget(argument);
+        if (!target) {
+          return;
+        }
+        return openRemoteFile(target.entry, browserConnection, remoteEditSessionRegistry);
+      }
     ),
 
     vscode.commands.registerCommand(
       'fileferry.remoteBrowser.copyPath',
-      (item: RemoteFileItem | undefined, selectedItems?: RemoteFileItem[]) =>
-        copyRemotePath(normalizeRemoteTargets(item, selectedItems))
+      (item: unknown, selectedItems?: unknown) =>
+        copyRemotePath(listedTargets(item, selectedItems))
     ),
 
     vscode.commands.registerCommand(
       'fileferry.remoteBrowser.downloadToWorkspace',
-      withErrorHandling('downloadToWorkspace', async (item: RemoteFileItem, selectedItems?: RemoteFileItem[]) => {
-        const targetEntries = normalizeRemoteTargets(item, selectedItems).map(target => target.entry);
+      withErrorHandling('downloadToWorkspace', async (item: unknown, selectedItems?: unknown) => {
+        const targetEntries = listedTargets(item, selectedItems).map(target => target.entry);
         await downloadToWorkspace(targetEntries, browserConnection, configManager);
       })
     ),
 
     vscode.commands.registerCommand(
       'fileferry.remoteBrowser.diffWithLocal',
-      withErrorHandling('diffWithLocal', async (item: RemoteFileItem) => {
-        await diffRemoteWithLocal(item.entry, browserConnection, configManager);
+      withErrorHandling('diffWithLocal', async (item: unknown) => {
+        const target = listedTarget(item);
+        if (!target) {
+          return;
+        }
+        await diffRemoteWithLocal(target.entry, browserConnection, configManager);
       })
     ),
 
     vscode.commands.registerCommand(
       'fileferry.remoteBrowser.delete',
-      (item: RemoteFileItem, selectedItems?: RemoteFileItem[]) => deleteRemoteItem(
-        normalizeRemoteTargets(item, selectedItems),
+      (item: unknown, selectedItems?: unknown) => deleteRemoteItem(
+        listedTargets(item, selectedItems),
         browserConnection,
         () => browserProvider.refresh()
       )
@@ -583,19 +602,25 @@ export function activate(context: vscode.ExtensionContext): void {
 
     vscode.commands.registerCommand(
       'fileferry.remoteBrowser.rename',
-      (item: RemoteFileItem) => renameRemoteItem(item.entry, {
-        connection: browserConnection,
-        configManager,
-        registry: remoteEditSessionRegistry,
-        output,
-        refresh: () => browserProvider.refresh(),
-      })
+      (item: unknown) => {
+        const target = listedTarget(item);
+        if (!target) {
+          return;
+        }
+        return renameRemoteItem(target.entry, {
+          connection: browserConnection,
+          configManager,
+          registry: remoteEditSessionRegistry,
+          output,
+          refresh: () => browserProvider.refresh(),
+        });
+      }
     ),
 
     vscode.commands.registerCommand(
       'fileferry.remoteBrowser.duplicate',
-      (item: RemoteFileItem | undefined, selectedItems?: RemoteFileItem[]) =>
-        duplicateRemoteItem(normalizeRemoteTargets(item, selectedItems), {
+      (item: unknown, selectedItems?: unknown) =>
+        duplicateRemoteItem(listedTargets(item, selectedItems), {
           connection: browserConnection,
           configManager,
           output,
@@ -605,8 +630,8 @@ export function activate(context: vscode.ExtensionContext): void {
 
     vscode.commands.registerCommand(
       'fileferry.remoteBrowser.move',
-      (item: RemoteFileItem | undefined, selectedItems?: RemoteFileItem[]) =>
-        moveRemoteItem(normalizeRemoteTargets(item, selectedItems), {
+      (item: unknown, selectedItems?: unknown) =>
+        moveRemoteItem(listedTargets(item, selectedItems), {
           connection: browserConnection,
           configManager,
           registry: remoteEditSessionRegistry,
@@ -618,8 +643,8 @@ export function activate(context: vscode.ExtensionContext): void {
 
     vscode.commands.registerCommand(
       'fileferry.remoteBrowser.chmod',
-      (item: RemoteFileItem | undefined, selectedItems?: RemoteFileItem[]) =>
-        chmodRemoteItem(normalizeRemoteTargets(item, selectedItems), {
+      (item: unknown, selectedItems?: unknown) =>
+        chmodRemoteItem(listedTargets(item, selectedItems), {
           connection: browserConnection,
           configManager,
           output,
@@ -629,22 +654,34 @@ export function activate(context: vscode.ExtensionContext): void {
 
     vscode.commands.registerCommand(
       'fileferry.remoteBrowser.uploadFilesHere',
-      (item: RemoteFileItem) => uploadFilesHere(item.entry.remotePath, {
-        connection: browserConnection,
-        configManager,
-        output,
-        refresh: () => browserProvider.refresh(),
-      })
+      (item: unknown) => {
+        const target = listedTarget(item);
+        if (!target) {
+          return;
+        }
+        return uploadFilesHere(target.entry.remotePath, {
+          connection: browserConnection,
+          configManager,
+          output,
+          refresh: () => browserProvider.refresh(),
+        });
+      }
     ),
 
     vscode.commands.registerCommand(
       'fileferry.remoteBrowser.uploadFolderHere',
-      (item: RemoteFileItem) => uploadFolderHere(item.entry.remotePath, {
-        connection: browserConnection,
-        configManager,
-        output,
-        refresh: () => browserProvider.refresh(),
-      })
+      (item: unknown) => {
+        const target = listedTarget(item);
+        if (!target) {
+          return;
+        }
+        return uploadFolderHere(target.entry.remotePath, {
+          connection: browserConnection,
+          configManager,
+          output,
+          refresh: () => browserProvider.refresh(),
+        });
+      }
     ),
 
     vscode.commands.registerCommand(
@@ -683,23 +720,35 @@ export function activate(context: vscode.ExtensionContext): void {
 
     vscode.commands.registerCommand(
       'fileferry.remoteBrowser.createFile',
-      (item: RemoteFileItem) => createRemoteFile(item.entry.remotePath, {
-        connection: browserConnection,
-        configManager,
-        registry: remoteEditSessionRegistry,
-        output,
-        refresh: () => browserProvider.refresh(),
-      })
+      (item: unknown) => {
+        const target = listedTarget(item);
+        if (!target) {
+          return;
+        }
+        return createRemoteFile(target.entry.remotePath, {
+          connection: browserConnection,
+          configManager,
+          registry: remoteEditSessionRegistry,
+          output,
+          refresh: () => browserProvider.refresh(),
+        });
+      }
     ),
 
     vscode.commands.registerCommand(
       'fileferry.remoteBrowser.createFolder',
-      (item: RemoteFileItem) => createRemoteFolder(item.entry.remotePath, {
-        connection: browserConnection,
-        configManager,
-        output,
-        refresh: () => browserProvider.refresh(),
-      })
+      (item: unknown) => {
+        const target = listedTarget(item);
+        if (!target) {
+          return;
+        }
+        return createRemoteFolder(target.entry.remotePath, {
+          connection: browserConnection,
+          configManager,
+          output,
+          refresh: () => browserProvider.refresh(),
+        });
+      }
     ),
 
     vscode.commands.registerCommand(
@@ -772,12 +821,18 @@ export function activate(context: vscode.ExtensionContext): void {
     // shares its id, which would override the current path (manual §K K7).
     vscode.commands.registerCommand(
       'fileferry.remoteBrowser.openSshTerminalHere',
-      withErrorHandling('remoteBrowser.openSshTerminalHere', (item: RemoteFileItem | undefined) =>
-        openTerminal({
-          serverId: null,
-          remotePath: item?.entry?.remotePath ?? browserProvider.getCurrentPath() ?? undefined,
-        })
-      )
+      withErrorHandling('remoteBrowser.openSshTerminalHere', async (item: unknown) => {
+        // No argument (palette, keybinding) means the folder the panel shows.
+        // An argument must be a listed row; an unlisted one opens nothing.
+        if (item === undefined || item === null) {
+          return openTerminal({ serverId: null, remotePath: browserProvider.getCurrentPath() ?? undefined });
+        }
+        const target = listedTarget(item);
+        if (!target) {
+          return;
+        }
+        return openTerminal({ serverId: null, remotePath: target.entry.remotePath });
+      })
     ),
 
     // Panel title icon → always the folder the panel is showing, never a
