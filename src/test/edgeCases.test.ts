@@ -224,13 +224,13 @@ describe('SftpService edge cases', () => {
 
   it('uploads a 0-byte file without error', async () => {
     await service.uploadFile('/local/empty.txt', '/remote/empty.txt');
-    expect(mockMethods.put).toHaveBeenCalledWith('/local/empty.txt', tempFor('/remote/empty.txt'));
+    expect(mockMethods.put).toHaveBeenCalledWith('/local/empty.txt', tempFor('/remote/empty.txt'), expect.any(Object));
     expect(mockMethods.posixRename).toHaveBeenCalledWith(tempFor('/remote/empty.txt'), '/remote/empty.txt');
   });
 
   it('handles remote path with spaces', async () => {
     await service.uploadFile('/local/app.php', '/var/www/my site/app.php');
-    expect(mockMethods.put).toHaveBeenCalledWith('/local/app.php', tempFor('/var/www/my site/app.php'));
+    expect(mockMethods.put).toHaveBeenCalledWith('/local/app.php', tempFor('/var/www/my site/app.php'), expect.any(Object));
     expect(mockMethods.posixRename).toHaveBeenCalledWith(tempFor('/var/www/my site/app.php'), '/var/www/my site/app.php');
   });
 

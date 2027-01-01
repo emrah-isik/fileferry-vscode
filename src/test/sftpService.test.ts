@@ -854,6 +854,9 @@ describe('SftpService', () => {
   });
 
   describe('uploadFile', () => {
+    // The third argument names the file mode; its value has its own tests below.
+    const anyPutOptions = expect.any(Object);
+
     beforeEach(async () => {
       mockMethods.connect.mockResolvedValue(undefined);
       mockMethods.put.mockResolvedValue(undefined);
@@ -866,7 +869,8 @@ describe('SftpService', () => {
       await service.uploadFile('/local/src/index.php', '/var/www/src/index.php');
       expect(mockMethods.put).toHaveBeenCalledWith(
         '/local/src/index.php',
-        tempFor('/var/www/src/index.php')
+        tempFor('/var/www/src/index.php'),
+        anyPutOptions
       );
     });
 
@@ -904,7 +908,8 @@ describe('SftpService', () => {
       // Step 1: put to temp path
       expect(mockMethods.put).toHaveBeenCalledWith(
         '/local/src/index.php',
-        tempFor('/var/www/src/index.php')
+        tempFor('/var/www/src/index.php'),
+        anyPutOptions
       );
       // Step 2: posixRename temp → final (atomic overwrite)
       expect(mockMethods.posixRename).toHaveBeenCalledWith(
@@ -961,12 +966,14 @@ describe('SftpService', () => {
       expect(mockMethods.put).toHaveBeenNthCalledWith(
         1,
         '/local/src/new/index.php',
-        tempFor('/var/www/src/new/index.php')
+        tempFor('/var/www/src/new/index.php'),
+        anyPutOptions
       );
       expect(mockMethods.put).toHaveBeenNthCalledWith(
         2,
         '/local/src/new/index.php',
-        tempFor('/var/www/src/new/index.php')
+        tempFor('/var/www/src/new/index.php'),
+        anyPutOptions
       );
       // posixRename after successful retry
       expect(mockMethods.posixRename).toHaveBeenCalledWith(
@@ -988,13 +995,15 @@ describe('SftpService', () => {
       expect(mockMethods.put).toHaveBeenNthCalledWith(
         1,
         '/local/a.php',
-        tempFor('/var/www/a.php')
+        tempFor('/var/www/a.php'),
+        anyPutOptions
       );
       // Second put targets the final path directly (fallback)
       expect(mockMethods.put).toHaveBeenNthCalledWith(
         2,
         '/local/a.php',
-        '/var/www/a.php'
+        '/var/www/a.php',
+        anyPutOptions
       );
       // No rename since we wrote directly
       expect(mockMethods.posixRename).not.toHaveBeenCalled();
@@ -1007,7 +1016,7 @@ describe('SftpService', () => {
         .mockResolvedValueOnce(undefined);
       await service.uploadFile('/local/a.php', '/var/www/a.php');
       expect(mockMethods.put).toHaveBeenCalledTimes(2);
-      expect(mockMethods.put).toHaveBeenNthCalledWith(2, '/local/a.php', '/var/www/a.php');
+      expect(mockMethods.put).toHaveBeenNthCalledWith(2, '/local/a.php', '/var/www/a.php', anyPutOptions);
     });
 
     it('propagates error when fallback direct put also fails', async () => {
@@ -1028,6 +1037,91 @@ describe('SftpService', () => {
       ).rejects.toThrow('Connection lost');
       // Only one put attempt — no fallback
       expect(mockMethods.put).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // Register R2-8: ssh2's SFTP write stream sets the mode it is given with an
+  // explicit chmod and defaults to 0o666, so without a mode every uploaded file
+  // ended world-writable whatever the server's umask was.
+  describe('uploadFile: mode of the remote file', () => {
+    const enoent = () => Object.assign(new Error('No such file'), { code: 'ENOENT' });
+    const writtenWithMode = (mode: number) => ({ writeStreamOptions: { mode } });
+
+    beforeEach(async () => {
+      mockMethods.connect.mockResolvedValue(undefined);
+      mockMethods.put.mockResolvedValue(undefined);
+      mockMethods.mkdir.mockResolvedValue(undefined);
+      mockMethods.posixRename.mockResolvedValue(undefined);
+      await service.connect(serverConfig, { password: 'secret' });
+    });
+
+    it('keeps the mode of the file it replaces', async () => {
+      mockMethods.stat.mockResolvedValue({ mode: 0o100640, modifyTime: 0 });
+      await service.uploadFile('/local/a.php', '/var/www/a.php');
+      expect(mockMethods.stat).toHaveBeenCalledWith('/var/www/a.php');
+      expect(mockMethods.put).toHaveBeenCalledWith(
+        '/local/a.php', tempFor('/var/www/a.php'), writtenWithMode(0o640)
+      );
+    });
+
+    it('keeps an execute bit and the special bits of the file it replaces', async () => {
+      mockMethods.stat.mockResolvedValue({ mode: 0o102755, modifyTime: 0 });
+      await service.uploadFile('/local/run.sh', '/var/www/run.sh');
+      expect(mockMethods.put).toHaveBeenCalledWith(
+        '/local/run.sh', tempFor('/var/www/run.sh'), writtenWithMode(0o2755)
+      );
+    });
+
+    it('creates a new file as 644, never world-writable', async () => {
+      mockMethods.stat.mockRejectedValue(enoent());
+      await service.uploadFile('/local/new.php', '/var/www/new.php');
+      expect(mockMethods.put).toHaveBeenCalledWith(
+        '/local/new.php', tempFor('/var/www/new.php'), writtenWithMode(0o644)
+      );
+    });
+
+    it('creates a new file with the mode the caller asks for', async () => {
+      mockMethods.stat.mockRejectedValue(enoent());
+      await service.uploadFile('/local/copy.key', '/var/www/copy.key', { newFileMode: 0o600 });
+      expect(mockMethods.put).toHaveBeenCalledWith(
+        '/local/copy.key', tempFor('/var/www/copy.key'), writtenWithMode(0o600)
+      );
+    });
+
+    it('prefers the mode of an existing file over the mode the caller asks for', async () => {
+      mockMethods.stat.mockResolvedValue({ mode: 0o100600, modifyTime: 0 });
+      await service.uploadFile('/local/a.php', '/var/www/a.php', { newFileMode: 0o644 });
+      expect(mockMethods.put).toHaveBeenCalledWith(
+        '/local/a.php', tempFor('/var/www/a.php'), writtenWithMode(0o600)
+      );
+    });
+
+    it('falls back to 644 when the existing file cannot be inspected', async () => {
+      mockMethods.stat.mockRejectedValue(Object.assign(new Error('Permission denied'), { code: 'EACCES' }));
+      await service.uploadFile('/local/a.php', '/var/www/a.php');
+      expect(mockMethods.put).toHaveBeenCalledWith(
+        '/local/a.php', tempFor('/var/www/a.php'), writtenWithMode(0o644)
+      );
+    });
+
+    it('keeps the mode on the retry after creating a missing folder', async () => {
+      mockMethods.stat.mockRejectedValue(enoent());
+      mockMethods.put.mockRejectedValueOnce({ code: 'ERR_BAD_PATH' }).mockResolvedValueOnce(undefined);
+      await service.uploadFile('/local/new/a.php', '/var/www/new/a.php');
+      expect(mockMethods.put).toHaveBeenNthCalledWith(
+        2, '/local/new/a.php', tempFor('/var/www/new/a.php'), writtenWithMode(0o644)
+      );
+    });
+
+    it('keeps the mode on the direct overwrite used when the folder refuses new files', async () => {
+      mockMethods.stat.mockResolvedValue({ mode: 0o100664, modifyTime: 0 });
+      mockMethods.put
+        .mockRejectedValueOnce(Object.assign(new Error('Permission denied'), { code: 'EACCES' }))
+        .mockResolvedValueOnce(undefined);
+      await service.uploadFile('/local/a.php', '/var/www/a.php');
+      expect(mockMethods.put).toHaveBeenNthCalledWith(
+        2, '/local/a.php', '/var/www/a.php', writtenWithMode(0o664)
+      );
     });
   });
 

@@ -273,6 +273,17 @@ describe('RemoteBrowserConnection', () => {
       );
     });
 
+    it('passes the mode for a new file on to the service (R2-8)', async () => {
+      mockSftp.uploadFile.mockResolvedValue(undefined);
+
+      await connection.uploadFile('/tmp/copy.key', '/var/www/copy.key', { newFileMode: 0o600 });
+      expect(mockSftp.uploadFile).toHaveBeenCalledWith(
+        '/tmp/copy.key',
+        '/var/www/copy.key',
+        { newFileMode: 0o600 }
+      );
+    });
+
     it('resets the idle timer', async () => {
       mockSftp.uploadFile.mockResolvedValue(undefined);
       mockSftp.listDirectoryDetailed.mockResolvedValue([]);

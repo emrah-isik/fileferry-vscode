@@ -8,7 +8,8 @@ export interface RemoteTreeLister {
 
 export interface RemoteTreeSnapshot {
   // Every regular file, discovery order (parent directories before children).
-  files: { remotePath: string; size: number }[];
+  // `mode` is the octal permission mode from the listing, when it reports one.
+  files: { remotePath: string; size: number; mode?: string }[];
   // Every directory under the root (the root itself excluded), parent-first —
   // EMPTY directories included, so a copy can recreate the full skeleton.
   directories: string[];
@@ -28,7 +29,7 @@ export async function walkRemoteTreeStrict(
   lister: RemoteTreeLister,
   rootPath: string
 ): Promise<RemoteTreeSnapshot> {
-  const files: { remotePath: string; size: number }[] = [];
+  const files: { remotePath: string; size: number; mode?: string }[] = [];
   const directories: string[] = [];
   const symlinks: string[] = [];
   let totalBytes = 0;
@@ -44,7 +45,11 @@ export async function walkRemoteTreeStrict(
         directories.push(childPath);
         await descend(childPath);
       } else if (entry.type === '-') {
-        files.push({ remotePath: childPath, size: entry.size });
+        files.push({
+          remotePath: childPath,
+          size: entry.size,
+          ...(entry.mode !== undefined ? { mode: entry.mode } : {}),
+        });
         totalBytes += entry.size;
       } else {
         symlinks.push(childPath);
