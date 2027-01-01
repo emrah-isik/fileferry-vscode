@@ -46,6 +46,22 @@ describe('FtpService', () => {
     mockClient.closed = false;
   });
 
+  // basic-ftp 6 refuses a passive-mode reply naming another host unless told
+  // otherwise; 5.x accepted it. The upgrade must not change which servers
+  // FileFerry can talk to.
+  it('keeps accepting a separate transfer host, as with basic-ftp 5', async () => {
+    const { Client } = jest.requireMock('basic-ftp') as { Client: jest.Mock };
+    Client.mockClear();
+    const service = new FtpService();
+
+    await service.connect(
+      { type: 'ftp', host: 'ftp.example.com', port: 21, username: 'deploy', authMethod: 'password' } as any,
+      { password: 'secret' }
+    );
+
+    expect(Client).toHaveBeenCalledWith(30000, { allowSeparateTransferHost: true });
+  });
+
   describe('interface conformance', () => {
     it('satisfies TransferService', () => {
       const svc: TransferService = service;
