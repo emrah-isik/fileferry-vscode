@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import * as os from 'os';
+import { privateTempDirectory } from '../services/PrivateTempDirectory';
 import * as path from 'path';
 import * as fs from 'fs/promises';
 import { PathResolver } from '../path/PathResolver';
@@ -73,7 +73,7 @@ export async function showRemoteDiff(
   }
 
   const credential = await dependencies.credentialManager.getWithSecret(server.credentialId);
-  const tempDir = path.join(os.tmpdir(), 'fileferry');
+  const tempDir = await privateTempDirectory.areaPath('diff');
   const diffService = new DiffService(createTransferService(server.type), tempDir);
   const fileName = path.basename(localPath);
 

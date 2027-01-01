@@ -18,7 +18,10 @@ const vscode = require('vscode');
 
 // Test expectations derive from the SAME path calls the source makes — the CI
 // matrix runs ubuntu + windows, so a hardcoded separator would break there.
-const TEMP_DIR = path.join(os.tmpdir(), 'fileferry-browse');
+// The window's private temporary folder (R2-4): mkdtemp is mocked to return
+// TEMP_ROOT, and Remote Files copies live in its `browse` area.
+const TEMP_ROOT = path.join(os.tmpdir(), 'fileferry-test');
+const TEMP_DIR = path.join(TEMP_ROOT, 'browse');
 
 function expectedTempPath(name: string, remotePath: string): string {
   const hash = crypto.createHash('md5').update(remotePath).digest('hex').slice(0, 8);
@@ -89,6 +92,7 @@ describe('duplicateRemoteItem', () => {
     mockConnection.exists.mockResolvedValue(false);
     mockConnection.statRemoteType.mockResolvedValue(null);
     mockConnection.createDirectory.mockResolvedValue(undefined);
+    (fs.mkdtemp as jest.Mock).mockResolvedValue(TEMP_ROOT);
     (fs.mkdir as jest.Mock).mockResolvedValue(undefined);
     (fs.writeFile as jest.Mock).mockResolvedValue(undefined);
     (fs.unlink as jest.Mock).mockResolvedValue(undefined);
@@ -157,7 +161,7 @@ describe('duplicateRemoteItem', () => {
       await duplicateRemoteItem([item], dependencies());
 
       expect(mockConnection.downloadFile).toHaveBeenCalledWith('/var/www/index.php');
-      expect(fs.writeFile).toHaveBeenCalledWith(tempPath, Buffer.from('content'));
+      expect(fs.writeFile).toHaveBeenCalledWith(tempPath, Buffer.from('content'), { mode: 0o600 });
       expect(mockConnection.uploadFile).toHaveBeenCalledWith(tempPath, '/var/www/index copy.php');
       expect(fs.unlink).toHaveBeenCalledWith(tempPath);
       expect(vscode.window.setStatusBarMessage).toHaveBeenCalledWith(

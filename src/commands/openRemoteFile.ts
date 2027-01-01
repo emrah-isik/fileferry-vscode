@@ -1,19 +1,18 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
-import * as os from 'os';
-import * as fs from 'fs/promises';
 import * as crypto from 'crypto';
 import { RemoteEntry } from '../remoteBrowser/RemoteFileItem';
 import { RemoteBrowserConnection } from '../remoteBrowser/RemoteBrowserConnection';
 import { RemoteEditSessionRegistry } from '../services/RemoteEditSessionRegistry';
+import { privateTempDirectory } from '../services/PrivateTempDirectory';
 
-const TEMP_DIR = path.join(os.tmpdir(), 'fileferry-browse');
-
-function getTempPath(remotePath: string): string {
+// Deterministic inside the window's private temporary folder: opening the
+// same remote file again reuses the same local path (and so the same editor).
+function getTempFileName(remotePath: string): string {
   const hash = crypto.createHash('md5').update(remotePath).digest('hex').slice(0, 8);
   const ext = path.extname(remotePath);
   const base = path.basename(remotePath, ext);
-  return path.join(TEMP_DIR, `${base}.remote.${hash}${ext}`);
+  return `${base}.remote.${hash}${ext}`;
 }
 
 export async function openRemoteFile(
@@ -45,9 +44,10 @@ export async function openRemoteFile(
         }
 
         const content = await connection.downloadFile(entry.remotePath);
-        const tempPath = getTempPath(entry.remotePath);
-        await fs.mkdir(TEMP_DIR, { recursive: true });
-        await fs.writeFile(tempPath, content);
+        const tempPath = await privateTempDirectory.write('browse', getTempFileName(entry.remotePath), content);
+        // A fresh download supersedes whatever an earlier failed save left
+        // marked as the only copy of the user's edits.
+        privateTempDirectory.release(tempPath);
 
         const doc = await vscode.workspace.openTextDocument(tempPath);
         await vscode.window.showTextDocument(doc, { preview: true });

@@ -420,6 +420,8 @@ If you **rename or move** an open file (or a folder containing it) from the pane
 
 FTP note: FTP reports timestamps at second granularity, so conflict detection there is slightly coarser.
 
+**Where the local copy lives.** The file you edit is a temporary copy in a private folder that FileFerry creates per window under the system temporary folder (a random name, readable only by your user account; the same folder holds the remote copies used by Compare). The copy is deleted when you close its editor tab, and the whole folder is removed when the window closes or reloads. One exception protects your work: if a save did **not** reach the server (connection lost, conflict cancelled, Dry Run), that copy is kept, at the path named in the message, until a later save of it uploads. After a window reload a remote file's tab may come back empty with a "file not found" notice; open the file again from the Remote Files panel.
+
 ### New File / New Folder
 
 Right-click a folder for **New File…** / **New Folder…**, or use the panel menu's **New File/Folder in Current Path…** to create at the path the panel currently shows. A new file is created empty and opens immediately in the edit-in-place flow: create → type → save lands on the server in one motion (logged under **Remote Create**). Names are validated as you type: no slashes or backslashes, not `.` or `..`.

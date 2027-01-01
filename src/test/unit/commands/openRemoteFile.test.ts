@@ -29,6 +29,7 @@ describe('openRemoteFile', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     registry = new RemoteEditSessionRegistry();
+    (fs.mkdtemp as jest.Mock).mockResolvedValue('/tmp/fileferry-test');
     (fs.mkdir as jest.Mock).mockResolvedValue(undefined);
     (fs.writeFile as jest.Mock).mockResolvedValue(undefined);
     mockConnection.statRemote.mockResolvedValue({ mtime: new Date('2026-07-12T10:00:00Z') });
@@ -56,7 +57,8 @@ describe('openRemoteFile', () => {
     expect(fs.mkdir).toHaveBeenCalled();
     expect(fs.writeFile).toHaveBeenCalledWith(
       expect.stringMatching(/error\.remote\.\w+\.log$/),
-      content
+      content,
+      { mode: 0o600 }
     );
     expect(vscode.workspace.openTextDocument).toHaveBeenCalled();
     expect(vscode.window.showTextDocument).toHaveBeenCalledWith(

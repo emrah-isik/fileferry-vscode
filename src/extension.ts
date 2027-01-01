@@ -31,6 +31,7 @@ import { copyRemotePath } from './commands/copyRemotePath';
 import { downloadToWorkspace } from './commands/downloadToWorkspace';
 import { diffRemoteWithLocal } from './commands/diffRemoteWithLocal';
 import { deleteRemoteItem } from './commands/deleteRemoteItem';
+import { privateTempDirectory } from './services/PrivateTempDirectory';
 import { resolveListedTargets, resolveListedTarget } from './commands/remoteTargets';
 import { createRemoteFile } from './commands/createRemoteFile';
 import { createRemoteFolder } from './commands/createRemoteFolder';
@@ -872,6 +873,9 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 }
 
-export function deactivate(): void {
-  // VSCode cleans up context.subscriptions automatically
+export function deactivate(): Promise<void> {
+  // VS Code cleans up context.subscriptions by itself. The window's private
+  // temporary folder is ours to remove (R2-4); copies holding edits that
+  // never reached a server are kept.
+  return privateTempDirectory.dispose();
 }

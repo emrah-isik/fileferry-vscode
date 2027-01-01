@@ -55,6 +55,7 @@ describe('diffRemoteWithLocal', () => {
     (vscode.window.withProgress as jest.Mock).mockImplementation((_opts, task) => task());
     (vscode.commands.executeCommand as jest.Mock).mockResolvedValue(undefined);
     mockConnection.downloadFile.mockResolvedValue(Buffer.from('remote content'));
+    mockFs.mkdtemp.mockResolvedValue('/tmp/fileferry-test');
     mockFs.mkdir.mockResolvedValue(undefined);
     mockFs.writeFile.mockResolvedValue(undefined);
     // Default: local vs remote (temp) files differ, so the diff opens. The temp

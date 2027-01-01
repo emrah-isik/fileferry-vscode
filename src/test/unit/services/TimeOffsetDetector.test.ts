@@ -1,9 +1,12 @@
-import * as fs from 'fs';
+import * as fs from 'fs/promises';
 import * as os from 'os';
+import * as path from 'path';
 import { TimeOffsetDetector } from '../../../services/TimeOffsetDetector';
 
-jest.mock('fs');
-jest.mock('os');
+jest.mock('fs/promises');
+
+// Built with the same path calls the source makes, so it holds on Windows CI.
+const TEMP_ROOT = path.join(os.tmpdir(), 'fileferry-test');
 
 const mockService = {
   uploadFile: jest.fn().mockResolvedValue(undefined),
@@ -18,7 +21,10 @@ describe('TimeOffsetDetector', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     detector = new TimeOffsetDetector();
-    (os.tmpdir as jest.Mock).mockReturnValue('/tmp');
+    (fs.mkdtemp as jest.Mock).mockResolvedValue(TEMP_ROOT);
+    (fs.mkdir as jest.Mock).mockResolvedValue(undefined);
+    (fs.writeFile as jest.Mock).mockResolvedValue(undefined);
+    (fs.unlink as jest.Mock).mockResolvedValue(undefined);
     mockService.deleteFile.mockResolvedValue(undefined);
   });
 
@@ -70,15 +76,16 @@ describe('TimeOffsetDetector', () => {
     await expect(detector.detect(mockService as any)).resolves.toBeDefined();
   });
 
-  it('writes a local temp file before uploading', async () => {
+  it('writes the local probe file to the private temporary folder, uploads it and removes it', async () => {
     dateSpy = jest.spyOn(Date, 'now').mockReturnValue(0);
     mockService.stat.mockResolvedValueOnce({ mtime: new Date(0) });
 
     await detector.detect(mockService as any);
 
-    expect(fs.writeFileSync).toHaveBeenCalledWith(
-      expect.stringContaining('fileferry'),
-      expect.any(String)
-    );
+    const probePath = (fs.writeFile as jest.Mock).mock.calls[0][0] as string;
+    expect(probePath.startsWith(TEMP_ROOT)).toBe(true);
+    expect(fs.writeFile).toHaveBeenCalledWith(probePath, expect.any(String), { mode: 0o600 });
+    expect(mockService.uploadFile).toHaveBeenCalledWith(probePath, expect.any(String));
+    expect(fs.unlink).toHaveBeenCalledWith(probePath);
   });
 });

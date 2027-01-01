@@ -8,8 +8,9 @@ import { TransferService } from './transferService';
 // so VSCode's built-in diff editor can compare it against the local copy.
 //
 // Temp files are named deterministically (hash of remote path) so the same
-// file always maps to the same temp path — avoids duplicate downloads.
-// All temp files are cleaned up when the extension deactivates.
+// file always maps to the same temp path — avoids duplicate downloads. The
+// caller passes the window's private temporary folder (PrivateTempDirectory),
+// which is removed when the extension deactivates.
 
 export class DiffService {
   constructor(
@@ -38,7 +39,7 @@ export class DiffService {
       const content = await this.sftpService.get(remotePath);
       const tempPath = this.getTempPath(remotePath);
       await fs.mkdir(this.tempDir, { recursive: true });
-      await fs.writeFile(tempPath, content);
+      await fs.writeFile(tempPath, content, { mode: 0o600 });
       return tempPath;
     } finally {
       // Always disconnect — even if download or write fails
