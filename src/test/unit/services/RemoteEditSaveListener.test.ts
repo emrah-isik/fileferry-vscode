@@ -208,6 +208,20 @@ describe('RemoteEditSaveListener', () => {
         expect.objectContaining({ result: 'failed', error: expect.stringContaining('EACCES'), trigger: 'remote-edit' }),
       ]);
     });
+
+    it.each(['Its disk or quota may be full.', 'Its disk or quota may be full'])(
+      'ends the reason with one full stop: "%s"',
+      async (reason) => {
+        mockConnection.uploadFile.mockRejectedValue(new Error(reason));
+        registry.register(TEMP_PATH, session());
+
+        await saveCallback(makeDoc());
+
+        expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(
+          expect.stringContaining('may be full. Your edits are saved locally')
+        );
+      }
+    );
   });
 
   describe('dry run (D2)', () => {
