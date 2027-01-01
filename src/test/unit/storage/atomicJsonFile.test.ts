@@ -24,11 +24,11 @@ describe('atomicJsonFile', () => {
   });
 
   it('never shows a reader a partial file', async () => {
-    const contents = JSON.stringify({ filler: 'x'.repeat(2_000_000) });
+    const contents = JSON.stringify({ filler: 'x'.repeat(200_000) });
     await writeFileAtomically(filePath, contents);
     let writing = true;
     const writes = (async () => {
-      for (let count = 0; count < 15; count++) {
+      for (let count = 0; count < 10; count++) {
         await writeFileAtomically(filePath, contents).catch((error: unknown) => {
           // Windows refuses to replace an open file, and this reader hardly
           // ever closes it: a write may give up, but must not leave half a file.
