@@ -13,6 +13,7 @@ import { makeShowRemoteDiffHandler } from './commands/showRemoteDiffHandler';
 import { uploadAllChanged } from './commands/uploadAllChanged';
 import { uploadOnlyNewer } from './commands/uploadOnlyNewer';
 import { uploadFromCommits } from './commands/uploadFromCommits';
+import { WithheldSecretWarning } from './ui/withheldSecretWarning';
 import { StatusBarItem } from './ui/StatusBarItem';
 import { DeploymentSettingsPanel } from './ui/webviews/DeploymentSettingsPanel';
 import { ProjectSettingsPanel } from './ui/webviews/ProjectSettingsPanel';
@@ -119,26 +120,11 @@ export function activate(context: vscode.ExtensionContext): void {
   credentialManager.migrateDestinationBindings().catch(err => {
     output.appendLine(`[warn] Could not record credential destinations: ${err instanceof Error ? err.message : String(err)}`);
   });
-  // A withheld secret always reaches the user with the way to resolve it,
-  // whatever the failing operation reports itself. One notification per
-  // credential at a time: a deploy touches the credential several times.
-  const credentialsWithOpenRefusal = new Set<string>();
-  context.subscriptions.push(credentialManager.onDidWithholdSecret((event) => {
-    if (credentialsWithOpenRefusal.has(event.id)) {
-      return;
-    }
-    credentialsWithOpenRefusal.add(event.id);
-    output.appendLine(`[warn] ${event.message}`);
-    vscode.window.showWarningMessage(`FileFerry: ${event.message}`, 'Open SSH Credentials').then(
-      (choice) => {
-        credentialsWithOpenRefusal.delete(event.id);
-        if (choice === 'Open SSH Credentials') {
-          void vscode.commands.executeCommand('fileferry.openCredentials', event.id);
-        }
-      },
-      () => credentialsWithOpenRefusal.delete(event.id)
-    );
-  }));
+  const withheldSecretWarning = new WithheldSecretWarning(line => output.appendLine(line));
+  context.subscriptions.push(
+    credentialManager.onDidWithholdSecret(event => withheldSecretWarning.show(event)),
+    credentialManager.onDidChange(event => withheldSecretWarning.credentialChanged(event.id))
+  );
   const configManager = new ProjectConfigManager();
 
   // Every SSH connect (deploys, Test Connection, Remote Files, …) reads these
