@@ -51,8 +51,13 @@ export class SftpService implements TransferService, RemoteCommandRunner {
   // Released on disconnect and on a failed connect attempt.
   private chain: ChainConnectResult | null = null;
 
+  // The client whose connection closed without disconnect() being called. It
+  // stays in `client`, so an operation still running on it fails with the
+  // library's own error, but it no longer counts as connected.
+  private lostClient: SftpClient | null = null;
+
   get connected(): boolean {
-    return this.client !== null;
+    return this.client !== null && this.client !== this.lostClient;
   }
 
   /** Pool keys of the current session's hops (Q34) — empty when direct or disconnected. */
@@ -361,6 +366,17 @@ export class SftpService implements TransferService, RemoteCommandRunner {
       signal?.removeEventListener('abort', onSignalAbort);
       timer?.dispose();
     }
+
+    // ssh2-sftp-client gives no sign that its connection closed; without this
+    // a long-lived session (the Remote Files panel) is never replaced.
+    getRawClient(client).on('close', () => {
+      if (this.client !== client) {
+        return;
+      }
+      this.lostClient = client;
+      this.chain?.release();
+      this.chain = null;
+    });
   }
 
   async uploadFile(localPath: string, remotePath: string, options?: UploadFileOptions): Promise<void> {
