@@ -124,8 +124,9 @@ export class RemoteEditSaveListener {
         return;
       }
       const message = err instanceof Error ? err.message : String(err);
+      const reason = message.replace(/\.$/, '');
       vscode.window.showErrorMessage(
-        `FileFerry: Upload of ${fileName} failed — ${message}. Your edits are saved locally at ${document.uri.fsPath}.`
+        `FileFerry: Upload of ${fileName} failed — ${reason}. Your edits are saved locally at ${document.uri.fsPath}.`
       );
     }
   }
