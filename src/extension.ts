@@ -44,6 +44,7 @@ import { disconnectRemoteBrowser } from './commands/disconnectRemoteBrowser';
 import { openSshTerminal, OpenSshTerminalSelection } from './commands/openSshTerminal';
 import { importFromVscodeSftp } from './commands/importFromVscodeSftp';
 import { resetConfirmations } from './commands/resetConfirmations';
+import { makeSetDefaultServerHandler } from './commands/setDefaultServer';
 import { makeTestConnectionFromPaletteHandler } from './commands/testConnectionFromPalette';
 import { detectVscodeSftp } from './importers/vscodeSftp/detection';
 import { UploadOnSaveService } from './services/UploadOnSaveService';
@@ -524,14 +525,16 @@ export function activate(context: vscode.ExtensionContext): void {
     // Servers commands
     vscode.commands.registerCommand(
       'fileferry.servers.setDefault',
-      withErrorHandling('setDefault', async (serverId: string) => {
-        await configManager.setDefaultServer(serverId);
-        statusBar.refresh();
-        serversProvider.refresh();
-        // resume, not refresh: picking a server is an explicit request to
-        // browse it, so it also lifts an explicit-disconnect suspension.
-        browserProvider.resume();
-      })
+      withErrorHandling('setDefault', makeSetDefaultServerHandler({
+        configManager,
+        onDefaultChanged: () => {
+          statusBar.refresh();
+          serversProvider.refresh();
+          // resume, not refresh: picking a server is an explicit request to
+          // browse it, so it also lifts an explicit-disconnect suspension.
+          browserProvider.resume();
+        },
+      }))
     ),
 
     vscode.commands.registerCommand(
