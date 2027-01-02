@@ -325,6 +325,7 @@ Each server can define **pre-deploy** and **post-deploy** hook commands (Deploym
 - **Local** hooks run in your shell at the workspace root; **remote** hooks run over the deploy's own SSH connection (SFTP only; on FTP a remote hook is skipped with a warning).
 - Hooks fire **only for deliberate deploys** (Upload / Upload All Changed / Only-If-Newer / To Servers / From Commits, and the Sync commands). Upload-on-save, the watcher, and every Remote Files panel operation never run them.
 - Order: local pre-hooks → connect → remote pre-hooks → transfer → post-hooks. A long local build therefore never holds an SSH session idle.
+- **Sync** asks separately about local pre-hooks and runs them **before it compares**, so files they build are part of the sync. The second question, about the deploy itself, lists the hooks still to come. If you cancel there, the local command has run but nothing was deployed. A dry run does not run them and says that the real list may differ.
 - A failed **pre**-hook aborts the deploy before anything is transferred. A failed **post**-hook is reported but never rolls back files already uploaded. Each hook can opt into **continue on error** and a **timeout**.
 - "Failed" means a non-zero exit code, a process that would not start, or a timeout, **never** stderr output on its own (many servers print banners/MOTD to stderr on success).
 - Two safety gates: hooks are inert in an **untrusted workspace** (Workspace Trust), and the deploy confirmation names every command that will run.

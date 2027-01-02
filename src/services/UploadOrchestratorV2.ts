@@ -29,6 +29,9 @@ export interface HookExecutionContext {
   // Resolves ${secret:NAME} in hook commands (a HookSecretManager). Optional:
   // without it, a hook that references a secret fails instead of running.
   secrets?: HookSecretSource;
+  // The caller has run the local pre-deploy hooks already, before it compared
+  // local with remote files (register U-14).
+  localPreDeployHooksDone?: boolean;
 }
 
 type ServerWithHooks = {
@@ -59,7 +62,8 @@ export class UploadOrchestratorV2 {
     // hookContext narrowed to non-null only when hooks should actually run.
     const activeHookContext =
       hookContext && hookContext.runHooks !== false && server?.hooks ? hookContext : null;
-    const preDeployHooks = server?.hooks?.preDeploy ?? [];
+    const preDeployHooks = (server?.hooks?.preDeploy ?? [])
+      .filter(hook => !(hookContext?.localPreDeployHooksDone && hook.location === 'local'));
     const postDeployHooks = server?.hooks?.postDeploy ?? [];
 
     // One masking wrapper for the whole deploy: every ${secret:} value the

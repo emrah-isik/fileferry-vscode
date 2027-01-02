@@ -12,6 +12,9 @@ jest.mock('../../../services/summaryToHistoryEntries');
 jest.mock('../../../services/SyncReconciler');
 jest.mock('../../../services/SyncTreeWalker');
 jest.mock('../../../uploadConfirmation');
+jest.mock('../../../commands/localHooksFirst', () => ({
+  ...jest.requireActual('../../../commands/localHooksFirst'), runLocalHooksFirst: jest.fn(),
+}));
 jest.mock('fs');
 
 import * as fs from 'fs';
@@ -26,6 +29,7 @@ import { summaryToHistoryEntries } from '../../../services/summaryToHistoryEntri
 import { reconcile } from '../../../services/SyncReconciler';
 import { walkLocalTree, walkRemoteTree } from '../../../services/SyncTreeWalker';
 import { UploadConfirmation } from '../../../uploadConfirmation';
+import { runLocalHooksFirst } from '../../../commands/localHooksFirst';
 import { syncToRemote } from '../../../commands/syncToRemote';
 import type { CredentialManager } from '../../../storage/CredentialManager';
 import type { ProjectConfigManager } from '../../../storage/ProjectConfigManager';
@@ -116,9 +120,15 @@ function planWith(overrides: {
   };
 }
 
+const mockLocalHooksFirst = runLocalHooksFirst as jest.Mock;
+// Nothing to run first: what the real one returns without local hooks.
+const noLocalHooks = async (options: any) =>
+  ({ proceed: true, ranCount: 0, remainingHooks: options.hooks, output: options.output });
+
 describe('syncToRemote', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockLocalHooksFirst.mockImplementation(noLocalHooks);
     mockResolve.mockReturnValue({ localPath: '/workspace', remotePath: '/var/www' });
     mockResolveLocalPath.mockReturnValue('/workspace/x');
     mockUpload.mockResolvedValue({ succeeded: [uploadItem], failed: [], deleted: [], deleteFailed: [] });
@@ -364,6 +374,70 @@ describe('syncToRemote', () => {
       expect(dependencies.output.appendLine).toHaveBeenCalledWith(expect.stringContaining('/var/www/a.php'));
       expect(mockUpload).not.toHaveBeenCalled();
     });
+  });
+
+  describe('local pre-deploy hooks (register U-14)', () => {
+    const hooks = { preDeploy: [{ command: 'npm run build', location: 'local' }], postDeploy: [{ command: 'up', location: 'remote' }] };
+    const remainingHooks = { preDeploy: [], postDeploy: hooks.postDeploy };
+    const maskedOutput = { appendLine: jest.fn() };
+    const messages = () => (vscode.window.showInformationMessage as jest.Mock).mock.calls.map(call => call[0]).join('\n');
+
+    beforeEach(() => {
+      (mockConfigManager.getServerHooks as jest.Mock).mockResolvedValueOnce(hooks);
+      mockLocalHooksFirst.mockResolvedValue({ proceed: true, ranCount: 1, remainingHooks, output: maskedOutput });
+      mockReconcile.mockReturnValue(planWith({ toUpload: [uploadItem] }));
+    });
+
+    it('run before the local files are read and before connecting, and not again', async () => {
+      await syncToRemote(dependencies);
+      const order = mockLocalHooksFirst.mock.invocationCallOrder[0];
+      expect(order).toBeLessThan(mockWalkLocalTree.mock.invocationCallOrder[0]);
+      expect(order).toBeLessThan(mockConnect.mock.invocationCallOrder[0]);
+      expect(mockUpload.mock.calls[0][5]).toMatchObject({ localPreDeployHooksDone: true, output: maskedOutput });
+    });
+
+    it('leave only the later hooks for the deploy confirmation', async () => {
+      await syncToRemote(dependencies);
+      expect(mockConfirm).toHaveBeenCalledWith('srv-1', 1, 'Production', remainingHooks);
+    });
+
+    it('stop the sync when they were declined or failed', async () => {
+      mockLocalHooksFirst.mockResolvedValue({ proceed: false, ranCount: 0, remainingHooks, output: maskedOutput });
+      await syncToRemote(dependencies);
+      expect(mockWalkLocalTree).not.toHaveBeenCalled();
+      expect(mockConnect).not.toHaveBeenCalled();
+      expect(mockUpload).not.toHaveBeenCalled();
+    });
+
+    it('are named when the user cancels afterwards', async () => {
+      mockConfirm.mockResolvedValue(false);
+      await syncToRemote(dependencies);
+      expect(messages()).toContain('Cancelled. The local command has run, nothing was deployed.');
+      expect(mockUpload).not.toHaveBeenCalled();
+    });
+
+    it('are named when the user leaves the delete choice', async () => {
+      mockReconcile.mockReturnValue(planWith({ toUpload: [uploadItem], remoteExtras: ['/var/www/stale.php'] }));
+      await syncToRemote(dependencies);
+      expect(messages()).toContain('Cancelled. The local command has run, nothing was deployed.');
+    });
+
+    it('are named when everything is up to date', async () => {
+      mockReconcile.mockReturnValue(planWith({ upToDate: [uploadItem] }));
+      await syncToRemote(dependencies);
+      expect(messages()).toMatch(/already up to date.*The local command has run\./);
+    });
+
+    it.each([['files to upload', { toUpload: [uploadItem] }], ['everything up to date', {}]])(
+      'are named as not run in a dry run with %s', async (_case, plan) => {
+        (mockConfigManager.getConfig as jest.Mock).mockResolvedValue(makeConfig({ dryRun: true }));
+        mockLocalHooksFirst.mockImplementation(noLocalHooks);
+        mockReconcile.mockReturnValue(planWith(plan));
+        await syncToRemote(dependencies);
+        expect(mockLocalHooksFirst).toHaveBeenCalledWith(expect.objectContaining({ dryRun: true }));
+        expect(messages()).toContain('The local pre-deploy command was not run, so the real list may differ.');
+      }
+    );
   });
 
   it('skips a local file that disappears between walk and stat (per-file, no abort)', async () => {
