@@ -1,0 +1,96 @@
+import type { RemoteCommandRunner, TransferService } from '../transferService';
+
+/** One change to a server that is about to happen. */
+export interface Mutation {
+  operation: 'upload' | 'delete' | 'rename' | 'chmod' | 'mkdir' | 'exec' | 'unknown';
+  remotePaths: string[];
+  /** The remote command, for `exec`. */
+  command?: string;
+}
+
+/** Throws to refuse a change. Returning lets it happen. */
+export type MutationGuard = (mutation: Mutation) => void;
+
+type ConnectionMember = keyof TransferService | keyof RemoteCommandRunner;
+// For a method that changes the server: what to tell the guard about a call.
+type MutationOf = (...parameters: never[]) => Mutation;
+
+// Every member of a connection is listed, so that a new one does not compile
+// until someone has decided which kind it is.
+const MEMBERS: Record<ConnectionMember, 'harmless' | MutationOf> = {
+  connected: 'harmless',
+  routeKeys: 'harmless',
+  connect: 'harmless',
+  disconnect: 'harmless',
+  get: 'harmless',
+  listDirectory: 'harmless',
+  listDirectoryDetailed: 'harmless',
+  resolveRemotePath: 'harmless',
+  statType: 'harmless',
+  stat: 'harmless',
+  exists: 'harmless',
+  uploadFile: (_localPath: string, remotePath: string) => ({ operation: 'upload', remotePaths: [remotePath] }),
+  deleteFile: (remotePath: string) => ({ operation: 'delete', remotePaths: [remotePath] }),
+  deleteDirectory: (remotePath: string) => ({ operation: 'delete', remotePaths: [remotePath] }),
+  rename: (oldPath: string, newPath: string) => ({ operation: 'rename', remotePaths: [oldPath, newPath] }),
+  chmod: (remotePath: string) => ({ operation: 'chmod', remotePaths: [remotePath] }),
+  mkdir: (remotePath: string) => ({ operation: 'mkdir', remotePaths: [remotePath] }),
+  execCommand: (command: string) => ({ operation: 'exec', remotePaths: [], command }),
+};
+
+/**
+ * The connection, with every call that changes the server put before `guard`
+ * first. Calls the connection makes on itself are not asked about again: one
+ * upload may create a folder and rename a temporary file.
+ */
+export function guardMutations<Connection extends TransferService>(
+  connection: Connection, guard: MutationGuard
+): Connection {
+  return new Proxy(connection, {
+    get(target, property) {
+      const member: unknown = Reflect.get(target, property, target);
+      if (typeof member !== 'function' || property === 'constructor') {
+        return member;
+      }
+      const kind = Object.prototype.hasOwnProperty.call(MEMBERS, property)
+        ? MEMBERS[property as ConnectionMember]
+        : undefined;
+      if (kind === 'harmless') {
+        return member.bind(target);
+      }
+      return (...parameters: never[]): unknown => {
+        if (kind === undefined) {
+          guard({ operation: 'unknown', remotePaths: [] });
+          return member.apply(target, parameters);
+        }
+        try {
+          guard(kind(...parameters));
+        } catch (error: unknown) {
+          return Promise.reject(error); // these methods all return promises
+        }
+        return member.apply(target, parameters);
+      };
+    },
+  });
+}
+
+/**
+ * The guard of this window. Connections look it up at every call, so switching
+ * Agent Protection on counts for those that are open already. Without one,
+ * which is Agent Protection off, everything is let through.
+ */
+class MutationGuardRegistry {
+  private guard: MutationGuard | null = null;
+
+  set(guard: MutationGuard): void {
+    this.guard = guard;
+  }
+
+  clear(): void {
+    this.guard = null;
+  }
+
+  readonly check: MutationGuard = mutation => this.guard?.(mutation);
+}
+
+export const mutationGuardRegistry = new MutationGuardRegistry();
