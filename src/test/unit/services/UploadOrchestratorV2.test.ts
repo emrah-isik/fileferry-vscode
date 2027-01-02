@@ -272,6 +272,16 @@ describe('UploadOrchestratorV2 — deploy hooks', () => {
     }));
   });
 
+  it('does not run the local pre-hooks again when the caller has run them (register U-14)', async () => {
+    const remotePre = { command: 'down', location: 'remote' };
+    const hooks = { preDeploy: [{ command: 'build', location: 'local' }, remotePre] };
+    await orchestrator.upload([item('a.php')], credential, serverWithHooks(hooks), [], undefined, {
+      ...hookContext, localPreDeployHooksDone: true,
+    });
+    expect(mockRunHooks).toHaveBeenCalledTimes(1);
+    expect(mockRunHooks.mock.calls[0][0].hooks).toEqual([remotePre]);
+  });
+
   it('runs a remote pre-hook AFTER connecting, using the connected service as remote', async () => {
     const hooks = { preDeploy: [{ command: 'php artisan down', location: 'remote' }] };
     await orchestrator.upload([item('a.php')], credential, serverWithHooks(hooks), [], undefined, hookContext);

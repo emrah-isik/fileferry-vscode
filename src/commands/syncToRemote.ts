@@ -3,7 +3,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import type { CancellationToken } from 'vscode';
 import { PathResolver } from '../path/PathResolver';
-import { TransferService } from '../transferService';
+import { TransferService, canExec } from '../transferService';
 import { createTransferService } from '../transferServiceFactory';
 import { toConnectTarget, ConnectTargetWithSecret } from '../connectTarget';
 import { UploadOrchestratorV2 } from '../services/UploadOrchestratorV2';
@@ -15,6 +15,9 @@ import { summaryToHistoryEntries } from '../services/summaryToHistoryEntries';
 import { reconcile, LocalFileEntry, RemoteFileEntry } from '../services/SyncReconciler';
 import { walkLocalTree, walkRemoteTree } from '../services/SyncTreeWalker';
 import { uploadReplacesLinks } from '../services/remoteLinks';
+import {
+  dryRunLocalHooksNote, localHooksHaveRun, runLocalHooksFirst, showCancelledAfterLocalHooks,
+} from './localHooksFirst';
 import { ProjectConfig, ProjectServer } from '../models/ProjectConfig';
 import { CredentialManager } from '../storage/CredentialManager';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
@@ -222,6 +225,26 @@ async function runSyncForScope(
   // passed to the orchestrator below.
   server.hooks = await dependencies.configManager.getServerHooks(serverName);
 
+  const confirmation = new UploadConfirmation(dependencies.context.globalState, dependencies.output);
+  const hookSecrets = new HookSecretManager(dependencies.context, workspaceRoot);
+  // Before the local files are read: a build decides what there is to sync.
+  const localHooks = await runLocalHooksFirst({
+    hooks: server.hooks,
+    remoteHooksCanRun: canExec(createTransferService(server.type)),
+    workspaceRoot,
+    dryRun: !!config.dryRun,
+    isTrusted: vscode.workspace.isTrusted,
+    label,
+    confirmation,
+    output: dependencies.output,
+    secrets: hookSecrets,
+  });
+  if (!localHooks.proceed) {
+    return;
+  }
+  const ranNote = localHooks.ranCount > 0 ? ` ${localHooksHaveRun(localHooks.ranCount)}.` : '';
+  const dryRunNote = config.dryRun ? dryRunLocalHooksNote(server.hooks) : '';
+
   const localFiles = gatherLocalFilesUnder(pathResolver, workspaceRoot, serverConfig, localRoots);
 
   let plan;
@@ -253,7 +276,7 @@ async function runSyncForScope(
   }
 
   if (plan === null) {
-    vscode.window.showInformationMessage('FileFerry: Sync cancelled. Nothing was uploaded or deleted.');
+    vscode.window.showInformationMessage(`FileFerry: Sync cancelled. Nothing was uploaded or deleted.${ranNote}`);
     return;
   }
 
@@ -272,7 +295,7 @@ async function runSyncForScope(
 
   if (plan.toUpload.length === 0 && plan.remoteExtras.length === 0) {
     vscode.window.showInformationMessage(
-      `FileFerry: "${label}" is already up to date — ${plan.upToDate.length} file(s) match.`
+      `FileFerry: "${label}" is already up to date — ${plan.upToDate.length} file(s) match.${ranNote}${dryRunNote}`
     );
     return;
   }
@@ -297,6 +320,7 @@ async function runSyncForScope(
       placeHolder: `Sync to "${label}": ${plan.toUpload.length} to upload, ${extrasCount} remote extra(s)`,
     });
     if (!choice) {
+      showCancelledAfterLocalHooks(localHooks.ranCount);
       return; // cancelled the QuickPick
     }
     deleteExtras = choice.deleteExtras;
@@ -322,7 +346,7 @@ async function runSyncForScope(
     vscode.window
       .showInformationMessage(
         `FileFerry (dry run): ${plan.toUpload.length} to upload, ${deleteRemotePaths.length} to delete, ` +
-          `${plan.upToDate.length} up to date on "${label}".`,
+          `${plan.upToDate.length} up to date on "${label}".${dryRunNote}`,
         'Show Log'
       )
       .then(selection => {
@@ -334,7 +358,6 @@ async function runSyncForScope(
   }
 
   // Confirmation (safety #3): deletes name the count and list the paths.
-  const confirmation = new UploadConfirmation(dependencies.context.globalState, dependencies.output);
   let confirmed: boolean;
   if (deleteRemotePaths.length > 0) {
     dependencies.output.appendLine(
@@ -347,12 +370,13 @@ async function runSyncForScope(
       label,
       plan.toUpload.length,
       deleteRemotePaths.length,
-      server.hooks
+      localHooks.remainingHooks
     );
   } else {
-    confirmed = await confirmation.confirm(server.id, plan.toUpload.length, label, server.hooks);
+    confirmed = await confirmation.confirm(server.id, plan.toUpload.length, label, localHooks.remainingHooks);
   }
   if (!confirmed) {
+    showCancelledAfterLocalHooks(localHooks.ranCount);
     return;
   }
 
@@ -404,8 +428,9 @@ async function runSyncForScope(
           workspaceRoot,
           dryRun: !!config.dryRun,
           isTrusted: vscode.workspace.isTrusted,
-          output: dependencies.output,
-          secrets: new HookSecretManager(dependencies.context, workspaceRoot),
+          output: localHooks.output,
+          secrets: hookSecrets,
+          localPreDeployHooksDone: localHooks.ranCount > 0,
         }
       );
 

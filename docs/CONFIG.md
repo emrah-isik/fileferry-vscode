@@ -159,9 +159,9 @@ Each hook:
 
 FileFerry masks values it resolved itself (`••••` in the output channel), but it can't catch a secret a command prints on its own, so the rules above matter.
 
-**Build artifacts won't deploy via a git-changed upload.** A local `npm run build` in `preDeploy` does **not** add files to an *Upload Changed Files* deploy. The changed set is resolved before the hook runs, and it's read from git state, which is `.gitignore`-respecting, so build output in `dist/` (usually git-ignored) never appears in it regardless. To deploy generated files, run the build yourself first and then **Sync to Remote**, or use the **Watch** feature (an explicit glob allowlist that uploads git-ignored files).
+**Build artifacts won't deploy via a git-changed upload.** A local `npm run build` in `preDeploy` does **not** add files to an *Upload Changed Files* deploy. The changed set is resolved before the hook runs, and it's read from git state, which is `.gitignore`-respecting, so build output in `dist/` (usually git-ignored) never appears in it regardless. To deploy generated files, use **Sync to Remote** or the **Watch** feature (an explicit glob allowlist that uploads git-ignored files).
 
-**Sync to Remote compares before the hooks run, too.** It decides what to upload and delete from the files that exist when you start it. Files that a local `preDeploy` build creates afterwards are not uploaded by that sync. Do not choose *Upload and delete remote extras* while the build output is missing locally: the copy on the server then counts as an extra and is deleted, although the hook builds a new one moments later.
+**Sync to Remote runs local `preDeploy` hooks before it compares.** It asks about them first, runs them, and then decides what to upload and delete, so files that a local build creates are part of that sync.
 
 **Duplication across servers.** Hooks are per-server, so a local build identical across dev/staging/prod must be repeated in each server's config (and kept in sync). Project-level shared hooks are a planned future addition.
 

@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { ProjectServer } from './models/ProjectConfig';
+import { HookCommand, ProjectServer } from './models/ProjectConfig';
 
 type ServerHooks = ProjectServer['hooks'];
 
@@ -201,6 +201,18 @@ export class UploadConfirmation {
       : `${fileNames.length} files are newer on ${where}. Overwrite them?`;
     const choice = await this.showPick(title, [
       { label: 'Overwrite', detail: `Replace with your local copy: ${fileNames.join(', ')}`, action: 'confirm' },
+      cancelChoice(),
+    ]);
+    return choice?.action === 'confirm';
+  }
+
+  // Local pre-deploy hooks that run before the comparison (register U-14).
+  // Never suppressed, like every prompt that names hooks.
+  async confirmLocalHooks(localHooks: HookCommand[]): Promise<boolean> {
+    this.logHooks(describeHooks({ preDeploy: localHooks }));
+    const commandLabel = localHooks.length === 1 ? '1 local command' : `${localHooks.length} local commands`;
+    const choice = await this.showPick(`Run ${commandLabel} on this computer before comparing?`, [
+      { label: 'Run', detail: 'Listed in the FileFerry output. The deploy is asked about afterwards', action: 'confirm' },
       cancelChoice(),
     ]);
     return choice?.action === 'confirm';

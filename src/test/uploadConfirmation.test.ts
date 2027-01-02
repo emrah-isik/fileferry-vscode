@@ -490,6 +490,25 @@ describe('UploadConfirmation.confirmOverwriteNewer (file date guard, 36b)', () =
   });
 });
 
+describe('UploadConfirmation.confirmLocalHooks (register U-14)', () => {
+  it('lists the commands, asks even when suppressed, and only Run proceeds', async () => {
+    jest.clearAllMocks();
+    mockGlobalState.get.mockReturnValue(true);
+    const confirmation = new UploadConfirmation(mockGlobalState as any, mockOutput as any, mockShowPick);
+    pickLabel('Run');
+    await expect(confirmation.confirmLocalHooks([{ command: 'npm run build', location: 'local' }])).resolves.toBe(true);
+    expect(shownTitle()).toBe('Run 1 local command on this computer before comparing?');
+    expect(shownLabels()).toEqual(['Run', 'Cancel']);
+    expect(mockOutput.appendLine).toHaveBeenCalledWith(expect.stringContaining('npm run build'));
+    mockShowPick.mockClear();
+    pickLabel(undefined);
+    await expect(confirmation.confirmLocalHooks([
+      { command: 'a', location: 'local' }, { command: 'b', location: 'local' },
+    ])).resolves.toBe(false);
+    expect(shownTitle()).toBe('Run 2 local commands on this computer before comparing?');
+  });
+});
+
 describe('UploadConfirmation.confirmReplaceLinks (register B-03)', () => {
   let confirmation: UploadConfirmation;
 
