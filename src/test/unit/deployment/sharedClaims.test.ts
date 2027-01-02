@@ -7,6 +7,8 @@ import { writeFileAtomically } from '../../../storage/atomicJsonFile';
 import { PathResolver } from '../../../path/PathResolver';
 
 const SECOND = 1000;
+// The module itself: the namespace of an import cannot be spied on.
+const fsPromises: typeof import('fs/promises') = jest.requireActual('fs/promises');
 
 describe('SharedClaims (feature 45, M2)', () => {
   let workspace: string;
@@ -166,6 +168,34 @@ describe('SharedClaims (feature 45, M2)', () => {
     expect(() => new PathResolver().resolve(path.join(folder(), 'running.json'), workspace, {
       rootPath: '/www', mappings: [{ localPath: '/', remotePath: '' }], excludedPaths: [], ignoreExclusions: true,
     })).toThrow();
+  });
+
+  describe('a file that Windows is still removing', () => {
+    // Windows answers EPERM, not EEXIST, for a file that another process has
+    // removed and a third still has open.
+    const refuseTheLease = (times: number): jest.SpyInstance => {
+      const writeFile = fsPromises.writeFile;
+      let refused = 0;
+      return jest.spyOn(fsPromises, 'writeFile').mockImplementation(async (...parameters) => {
+        if (String(parameters[0]).endsWith('running.json') && refused < times) {
+          refused++;
+          throw Object.assign(new Error('EPERM: operation not permitted, open'), { code: 'EPERM' });
+        }
+        return writeFile(...parameters);
+      });
+    };
+    afterEach(() => jest.restoreAllMocks());
+
+    it('is tried again a moment later', async () => {
+      const refusals = refuseTheLease(2);
+      await expect(window().claim()).resolves.not.toBeNull();
+      expect(refusals).toHaveBeenCalledTimes(3);
+    });
+
+    it('is an error when it stays that way', async () => {
+      refuseTheLease(Infinity);
+      await expect(window().claim()).rejects.toThrow(/fileferry-deployments.*could not be written.*EPERM/);
+    });
   });
 
   (process.platform === 'win32' || process.getuid?.() === 0 ? it.skip : it)('says why when the folder cannot be written', async () => {

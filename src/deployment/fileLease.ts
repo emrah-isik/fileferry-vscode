@@ -5,6 +5,8 @@ import { writeFileAtomically } from '../storage/atomicJsonFile';
 
 const RENEW_MILLISECONDS = 10_000;
 export const LEASE_EXPIRES_MILLISECONDS = 60_000;
+const REFUSED_ATTEMPTS = 4;
+const REFUSED_RETRY_MILLISECONDS = 20;
 
 interface LeaseContent {
   owner: string;
@@ -24,11 +26,22 @@ export interface Lease {
  */
 export async function takeLease(file: string, now: () => number = Date.now): Promise<Lease | null> {
   const owner = crypto.randomUUID();
+  let refusals = 0;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       await fs.writeFile(file, JSON.stringify({ owner, renewedAt: now() }), { flag: 'wx' });
     } catch (error: unknown) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+      const { code } = error as NodeJS.ErrnoException;
+      // Windows answers like this for a file that is removed but still open
+      // somewhere, which passes in a moment. A folder that cannot be written
+      // answers the same, so it is not tried for long.
+      if ((code === 'EPERM' || code === 'EBUSY') && refusals < REFUSED_ATTEMPTS) {
+        refusals++;
+        attempt--;
+        await new Promise(resolve => setTimeout(resolve, REFUSED_RETRY_MILLISECONDS * refusals));
+        continue;
+      }
+      if (code !== 'EEXIST') {
         throw error;
       }
       if (!(await removeExpired(file, now))) {
