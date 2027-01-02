@@ -4,6 +4,7 @@ import { ScmResourceResolver } from '../scm/ScmResourceResolver';
 import { PathResolver, ResolvedUploadItem } from '../path/PathResolver';
 import { UploadOrchestratorV2 } from '../services/UploadOrchestratorV2';
 import { createTransferService } from '../transferServiceFactory';
+import { canExec } from '../transferService';
 import { FileDateGuard, SkippedItem } from '../services/FileDateGuard';
 import { findLinkedItems, uploadReplacesLinks } from '../services/remoteLinks';
 import { BackupService } from '../services/BackupService';
@@ -15,6 +16,9 @@ import { UploadHistoryService } from '../services/UploadHistoryService';
 import { summaryToHistoryEntries } from '../services/summaryToHistoryEntries';
 import { HookSecretManager } from '../storage/HookSecretManager';
 import { toConnectTarget } from '../connectTarget';
+import {
+  dryRunLocalHooksNote, localHooksHaveRun, LocalHooksFirstResult, runLocalHooksFirst, showCancelledAfterLocalHooks,
+} from './localHooksFirst';
 
 interface Dependencies {
   credentialManager: CredentialManager;
@@ -136,7 +140,28 @@ export async function uploadSelected(
   // same age or newer, before any preview/confirm/upload happens. Runs even under dry run
   // so the preview reflects what would actually move.
   let skippedNewer: SkippedItem[] = [];
+  const hookSecrets = new HookSecretManager(dependencies.context, workspaceRoot);
+  let localHooks: LocalHooksFirstResult = {
+    proceed: true, ranCount: 0, remainingHooks: server.hooks, output: dependencies.output,
+  };
+  // Only the comparison below needs the hooks first; see runLocalHooksFirst.
+  const dryRunNote = options?.onlyNewer && config.dryRun ? dryRunLocalHooksNote(server.hooks) : '';
   if (options?.onlyNewer) {
+    localHooks = await runLocalHooksFirst({
+      hooks: server.hooks,
+      remoteHooksCanRun: canExec(createTransferService(server.type)),
+      workspaceRoot,
+      dryRun: !!config.dryRun,
+      isTrusted: vscode.workspace.isTrusted,
+      label: serverName,
+      confirmation,
+      output: dependencies.output,
+      secrets: hookSecrets,
+    });
+    if (!localHooks.proceed) {
+      return;
+    }
+
     const onlyNewerTarget = toConnectTarget(await dependencies.credentialManager.getWithSecret(server.credentialId), server.type);
     const partition = await new FileDateGuard(createTransferService(server.type)).partitionByNewerLocal(
       uploadItems,
@@ -158,6 +183,7 @@ export async function uploadSelected(
     if (uploadItems.length === 0 && deleteRemotePaths.length === 0) {
       vscode.window.showInformationMessage(
         `FileFerry: Everything is up to date — ${skippedNewer.length} file(s) skipped (remote same age or newer).`
+          + (localHooks.ranCount > 0 ? ` ${localHooksHaveRun(localHooks.ranCount)}.` : '') + dryRunNote
       );
       return;
     }
@@ -168,7 +194,7 @@ export async function uploadSelected(
     const reporter = new DryRunReporter(dependencies.output);
     reporter.report([{ serverName, uploadItems, deleteRemotePaths, workspaceRoot, hooks: server.hooks }]);
     vscode.window.showInformationMessage(
-      `FileFerry (dry run): ${uploadItems.length} file(s) to upload, ${deleteRemotePaths.length} to delete on "${serverName}".`,
+      `FileFerry (dry run): ${uploadItems.length} file(s) to upload, ${deleteRemotePaths.length} to delete on "${serverName}".${dryRunNote}`,
       'Show Log'
     ).then(choice => { if (choice === 'Show Log') { dependencies.output.show(); } });
     return;
@@ -177,11 +203,12 @@ export async function uploadSelected(
   // Confirmation pick
   let confirmed: boolean;
   if (deleteRemotePaths.length > 0) {
-    confirmed = await confirmation.confirmWithDeletions(serverName, uploadItems.length, deleteRemotePaths.length, server.hooks, excludedPaths.length);
+    confirmed = await confirmation.confirmWithDeletions(serverName, uploadItems.length, deleteRemotePaths.length, localHooks.remainingHooks, excludedPaths.length);
   } else {
-    confirmed = await confirmation.confirm(server.id, uploadItems.length, serverName, server.hooks, excludedPaths.length);
+    confirmed = await confirmation.confirm(server.id, uploadItems.length, serverName, localHooks.remainingHooks, excludedPaths.length);
   }
   if (!confirmed) {
+    showCancelledAfterLocalHooks(localHooks.ranCount);
     return;
   }
 
@@ -239,8 +266,9 @@ export async function uploadSelected(
         workspaceRoot,
         dryRun: !!config.dryRun,
         isTrusted: vscode.workspace.isTrusted,
-        output: dependencies.output,
-        secrets: new HookSecretManager(dependencies.context, workspaceRoot),
+        output: localHooks.output,
+        secrets: hookSecrets,
+        localPreDeployHooksDone: localHooks.ranCount > 0,
       });
 
       // A failed pre-deploy hook aborts the deploy before anything is transferred.

@@ -10,6 +10,9 @@ jest.mock('../../../services/BackupService');
 jest.mock('../../../services/DryRunReporter');
 jest.mock('../../../services/UploadHistoryService');
 jest.mock('../../../services/summaryToHistoryEntries');
+jest.mock('../../../commands/localHooksFirst', () => ({
+  ...jest.requireActual('../../../commands/localHooksFirst'), runLocalHooksFirst: jest.fn(),
+}));
 
 import { ScmResourceResolver } from '../../../scm/ScmResourceResolver';
 import { PathResolver } from '../../../path/PathResolver';
@@ -18,6 +21,7 @@ import { createTransferService } from '../../../transferServiceFactory';
 import { FileDateGuard } from '../../../services/FileDateGuard';
 import { BackupService } from '../../../services/BackupService';
 import { DryRunReporter } from '../../../services/DryRunReporter';
+import { runLocalHooksFirst } from '../../../commands/localHooksFirst';
 import { uploadSelected } from '../../../commands/uploadSelected';
 import { UploadHistoryService } from '../../../services/UploadHistoryService';
 import { summaryToHistoryEntries } from '../../../services/summaryToHistoryEntries';
@@ -110,9 +114,15 @@ function pickConfirmation(label: string | undefined): void {
   );
 }
 
+const mockLocalHooksFirst = runLocalHooksFirst as jest.Mock;
+// Nothing to run first: what the real one returns without local hooks.
+const noLocalHooks = async (options: any) =>
+  ({ proceed: true, ranCount: 0, remainingHooks: options.hooks, output: options.output });
+
 describe('uploadSelected command', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockLocalHooksFirst.mockImplementation(noLocalHooks);
     mockResolveDeployable.mockReset().mockImplementation(nothingExcluded);
     mockDateGuardCheck.mockResolvedValue([]);
     mockPartition.mockResolvedValue({
@@ -730,6 +740,61 @@ describe('uploadSelected command', () => {
       const lines = (mockOutput.appendLine as jest.Mock).mock.calls.map(c => c[0]).join('\n');
       expect(lines).toContain('/var/www/src/old.php');
       expect(lines).toContain('remote-newer');
+    });
+
+    describe('with local pre-deploy hooks (register M2-1)', () => {
+      const build = { command: 'npm run build', location: 'local' };
+      const hooks = { preDeploy: [build], postDeploy: [] };
+      const maskedOutput = { appendLine: jest.fn() };
+      const messages = () => (vscode.window.showInformationMessage as jest.Mock).mock.calls.map(call => call[0]).join('\n');
+
+      beforeEach(() => {
+        (mockConfigManager.getServerHooks as jest.Mock).mockResolvedValueOnce(hooks);
+        mockLocalHooksFirst.mockResolvedValue({
+          proceed: true, ranCount: 1, remainingHooks: { preDeploy: [], postDeploy: [] }, output: maskedOutput,
+        });
+      });
+
+      it('runs them before it compares, and not again', async () => {
+        await uploadSelected(resource, undefined, dependencies(), onlyNewer());
+        expect(mockLocalHooksFirst).toHaveBeenCalledWith(expect.objectContaining({ hooks, label: 'Production' }));
+        expect(mockLocalHooksFirst.mock.invocationCallOrder[0]).toBeLessThan(mockPartition.mock.invocationCallOrder[0]);
+        expect(mockUpload.mock.calls[0][5]).toMatchObject({ localPreDeployHooksDone: true, output: maskedOutput });
+      });
+
+      it('compares nothing when they were declined or failed', async () => {
+        mockLocalHooksFirst.mockResolvedValue({ proceed: false, ranCount: 0, remainingHooks: hooks, output: maskedOutput });
+        await uploadSelected(resource, undefined, dependencies(), onlyNewer());
+        expect(mockPartition).not.toHaveBeenCalled();
+        expect(mockUpload).not.toHaveBeenCalled();
+      });
+
+      it('says that they have run when everything is up to date', async () => {
+        mockPartition.mockResolvedValue({ toUpload: [], skipped: [] });
+        await uploadSelected(resource, undefined, dependencies(), onlyNewer());
+        expect(messages()).toMatch(/up to date.*The local command has run\./);
+      });
+
+      it('says that they have run when the upload is cancelled', async () => {
+        pickConfirmation(undefined);
+        await uploadSelected(resource, undefined, dependencies(), onlyNewer());
+        expect(messages()).toContain('Cancelled. The local command has run, nothing was deployed.');
+        expect(mockUpload).not.toHaveBeenCalled();
+      });
+
+      it('says that they were not run in a dry run', async () => {
+        (mockConfigManager.getConfig as jest.Mock).mockResolvedValue({ ...configFixture, dryRun: true });
+        mockLocalHooksFirst.mockImplementation(noLocalHooks);
+        await uploadSelected(resource, undefined, dependencies(), onlyNewer());
+        expect(messages()).toContain('The local pre-deploy command was not run, so the real list may differ.');
+      });
+
+      it('leaves other uploads as they were: one question, hooks run by the deploy', async () => {
+        await uploadSelected(resource, undefined, dependencies());
+        expect(mockLocalHooksFirst).not.toHaveBeenCalled();
+        expect(vscode.window.showQuickPick).toHaveBeenCalledTimes(1);
+        expect(mockUpload.mock.calls[0][5].localPreDeployHooksDone).toBeFalsy();
+      });
     });
 
     it('does not run the partition when onlyNewer is not set', async () => {
