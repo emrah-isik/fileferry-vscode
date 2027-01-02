@@ -47,6 +47,22 @@ describe('TimeOffsetDetector', () => {
     expect(offset).toBe(1000);
   });
 
+  // The schema declares timeOffsetMs as an integer; an odd sum of the two local
+  // readings puts the midpoint on half a millisecond (issue 33).
+  it.each([
+    ['behind', 412],
+    ['ahead', 2100],
+  ])('returns whole milliseconds when the local midpoint is fractional and the remote clock is %s', async (_direction, remoteMilliseconds) => {
+    const localMidpoint = 1100.5;
+    dateSpy = jest.spyOn(Date, 'now').mockReturnValueOnce(1000).mockReturnValueOnce(1201);
+    mockService.stat.mockResolvedValueOnce({ mtime: new Date(remoteMilliseconds) });
+
+    const offset = await detector.detect(mockService as any);
+
+    expect(Number.isInteger(offset)).toBe(true);
+    expect(Math.abs(offset - (remoteMilliseconds - localMidpoint))).toBeLessThanOrEqual(0.5);
+  });
+
   it('uploads probe to /tmp/.fileferry-time-probe on remote', async () => {
     dateSpy = jest.spyOn(Date, 'now').mockReturnValue(0);
     mockService.stat.mockResolvedValueOnce({ mtime: new Date(0) });

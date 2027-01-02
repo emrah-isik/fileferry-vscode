@@ -22,6 +22,7 @@ export class TimeOffsetDetector {
 
     const localEstimate = (localBefore + localAfter) / 2;
     const offsetMs = (remoteStat?.mtime.getTime() ?? localEstimate) - localEstimate;
-    return offsetMs;
+    // The midpoint can end in .5, and the schema declares timeOffsetMs as an integer.
+    return Math.round(offsetMs);
   }
 }
