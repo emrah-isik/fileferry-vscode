@@ -54,6 +54,7 @@ const configFixture = {
 // --- Manager mock ---
 const mockConfigManager = {
   getConfig: jest.fn().mockResolvedValue(configFixture),
+  getConfigProblem: jest.fn().mockResolvedValue(null),
   saveConfig: jest.fn().mockResolvedValue(undefined),
   toggleUploadOnSave: jest.fn().mockResolvedValue(true),
   toggleFileDateGuard: jest.fn().mockResolvedValue(false),
@@ -82,6 +83,22 @@ describe('ProjectSettingsPanel', () => {
       command: 'init',
       config: configFixture,
     }));
+  });
+
+  // Register I-01: a save refused because of a broken fileferry.json.
+  it('shows why a change was not saved and puts the saved state back', async () => {
+    (mockConfigManager.toggleDryRun as jest.Mock).mockRejectedValueOnce(new Error('a syntax error. Nothing was saved.'));
+    ProjectSettingsPanel.createOrShow(mockContext, { configManager: mockConfigManager });
+    await messageHandler({ command: 'toggleDryRun' });
+    expect(vscode.window.showErrorMessage).toHaveBeenCalledWith('FileFerry: a syntax error. Nothing was saved.');
+    expect(mockWebview.postMessage).toHaveBeenCalledWith(expect.objectContaining({ command: 'configUpdated' }));
+  });
+
+  it('says on opening that the configuration cannot be used', async () => {
+    (mockConfigManager.getConfigProblem as jest.Mock).mockResolvedValueOnce('.vscode/fileferry.json has a syntax error.');
+    ProjectSettingsPanel.createOrShow(mockContext, { configManager: mockConfigManager });
+    await messageHandler({ command: 'ready' });
+    expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(expect.stringContaining('has a syntax error'));
   });
 
   it('only creates one panel instance (singleton pattern)', () => {

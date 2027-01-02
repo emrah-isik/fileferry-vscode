@@ -3,6 +3,10 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { ProjectConfig, ProjectServer } from '../models/ProjectConfig';
 
+// A missing (or empty) file means "no configuration yet". The other two say
+// nothing about what the file holds, so it must not be written over.
+type ConfigFileState = 'read' | 'missing' | 'malformed' | 'unreadable';
+
 export class ProjectConfigManager {
   private readonly _onDidSaveConfig = new vscode.EventEmitter<void>();
   readonly onDidSaveConfig = this._onDidSaveConfig.event;
@@ -19,16 +23,53 @@ export class ProjectConfigManager {
     return path.join(this.workspaceRoot(), '.vscode', 'fileferry.json');
   }
 
-  async getConfig(): Promise<ProjectConfig | null> {
+  private async readConfigFile(): Promise<{ state: ConfigFileState; config: ProjectConfig | null }> {
+    const filePath = this.getConfigPath(); // throws without a workspace
+    let raw: string;
     try {
-      const raw = await fs.readFile(this.getConfigPath(), 'utf-8');
-      return JSON.parse(raw) as ProjectConfig;
+      raw = await fs.readFile(filePath, 'utf-8');
+    } catch (error: unknown) {
+      const missing = (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
+      return { state: missing ? 'missing' : 'unreadable', config: null };
+    }
+    if (raw.trim() === '') {
+      return { state: 'missing', config: null };
+    }
+    try {
+      const value: unknown = JSON.parse(raw);
+      return typeof value === 'object' && value !== null && !Array.isArray(value)
+        ? { state: 'read', config: value as ProjectConfig }
+        : { state: 'malformed', config: null };
     } catch {
-      return null;
+      return { state: 'malformed', config: null };
     }
   }
 
+  /** Null when there is no configuration, and also when the file cannot be used: see getConfigProblem. */
+  async getConfig(): Promise<ProjectConfig | null> {
+    try {
+      return (await this.readConfigFile()).config;
+    } catch {
+      return null; // no workspace open
+    }
+  }
+
+  /** Why fileferry.json exists but cannot be used, or null when nothing is wrong with it. */
+  async getConfigProblem(): Promise<string | null> {
+    const { state } = await this.readConfigFile();
+    if (state === 'malformed') {
+      return '.vscode/fileferry.json has a syntax error (comments and trailing commas are not allowed).';
+    }
+    return state === 'unreadable' ? '.vscode/fileferry.json could not be read.' : null;
+  }
+
   async saveConfig(config: ProjectConfig): Promise<void> {
+    // Every change starts from getConfig(), which is null for a file with a
+    // syntax error: writing would replace all servers in it (register I-01).
+    const problem = await this.getConfigProblem();
+    if (problem !== null) {
+      throw new Error(`${problem} Nothing was saved. Fix the file and try again.`);
+    }
     const filePath = this.getConfigPath();
     await fs.mkdir(path.dirname(filePath), { recursive: true });
     await fs.writeFile(filePath, JSON.stringify(config, null, 2), 'utf-8');

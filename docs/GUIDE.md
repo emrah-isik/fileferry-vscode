@@ -739,6 +739,10 @@ For the full field-by-field reference (including the JSON Schema, defaults, and 
 
 You haven't configured a server for this project yet. Open **Deployment Settings**, add or select a server, configure path mappings, and save.
 
+### "fileferry.json has a syntax error"
+
+`.vscode/fileferry.json` is strict JSON: comments and trailing commas are not allowed. FileFerry does not change a file it cannot read, so settings are not saved until you fix it. Open the file and look at the **Problems** panel for the place.
+
 ### "Default server not found"
 
 The server saved in `.vscode/fileferry.json` no longer exists in your global config. Open **Deployment Settings** and save the configuration again.
