@@ -42,7 +42,7 @@ export function translateIgnorePatterns(patterns: unknown[], context?: string): 
       continue;
     }
     if (pattern.startsWith('/')) {
-      untranslatable.push({ pattern, reason: 'anchored patterns (leading /) have no excludedPaths equivalent; FileFerry matches names at any depth' });
+      untranslatable.push({ pattern, reason: 'anchored patterns (leading /) are not translated; add the path to the excluded paths by hand, from the workspace root' });
       continue;
     }
     if (pattern.endsWith('/')) {

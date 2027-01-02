@@ -146,6 +146,53 @@ describe('PathResolver', () => {
     });
   });
 
+  // Register I-04. The expected column is what git does with the same pattern
+  // in a .gitignore at the workspace root (checked with git check-ignore).
+  describe('excludedPaths match like .gitignore', () => {
+    const isExcluded = (pattern: string, file: string): boolean => {
+      try {
+        resolver.resolve(`/workspace/${file}`, workspaceRoot, {
+          rootPath: '/var/www', mappings: [{ localPath: '/', remotePath: '' }], excludedPaths: [pattern],
+        });
+        return false;
+      } catch (error) {
+        expect((error as Error).message).toMatch(/excluded/i);
+        return true;
+      }
+    };
+
+    it.each([
+      // a bare name matches a file or folder at any depth
+      ['vendor', 'vendor/autoload.php', true],
+      ['vendor', 'api/vendor/autoload.php', true],
+      ['node_modules', 'packages/a/node_modules/x/index.js', true],
+      ['.git', 'sub/.git/config', true],
+      ['dist/', 'packages/a/dist/bundle.js', true],
+      ['vendor', 'src/vendors/a.php', false],
+      ['vendor', 'src/myvendor.php', false],
+      // **/ includes the root
+      ['**/node_modules', 'node_modules/x.js', true],
+      ['**/node_modules', 'a/b/node_modules/x.js', true],
+      // a wildcard that matches a folder covers what is in it
+      ['cache*', 'var/cache-prod/a/b.php', true],
+      ['.env*', '.env.d/production', true],
+      // a pattern with a slash belongs to the workspace root
+      ['build/tmp', 'build/tmp/a.txt', true],
+      ['build/tmp', 'sub/build/tmp/a.txt', false],
+      ['/build', 'build/a.js', true],
+      ['/build', 'src/build/a.js', false],
+      ['vendor/**', 'vendor/a/b.php', true],
+      ['vendor/**', 'api/vendor/b.php', false],
+      ['src/*.map', 'src/a.map', true],
+      ['src/*.map', 'src/deep/a.map', false],
+      // unlike git: characters that only look like a glob also match literally
+      ['pages/[id]', 'pages/[id]/index.tsx', true],
+      ['[id]', 'pages/[id]/index.tsx', true],
+    ])('%s and %s: %s', (pattern, file, expected) => {
+      expect(isExcluded(pattern, file)).toBe(expected);
+    });
+  });
+
   describe('ignoreExclusions', () => {
     it('skips exclusion checks when ignoreExclusions is true', () => {
       const result = resolver.resolve('/workspace/debug.log', workspaceRoot, {

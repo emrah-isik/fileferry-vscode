@@ -83,7 +83,7 @@ Each entry in the `servers` object is keyed by its display name (the name you se
 | `credentialName` | `string` | yes | none | Human-readable credential name. Used as a documentation aid and as a fallback label when the UUID cannot be resolved (e.g. teammate hasn't set up credentials yet). |
 | `rootPath` | `string` | yes | none | Absolute path on the remote server. All path mappings resolve relative to this. Example: `/var/www`. |
 | `mappings` | `array` | yes | none | Local-to-remote path mappings. See [Path Mappings](#path-mappings). |
-| `excludedPaths` | `string[]` | yes | none | Glob patterns for files and folders to never upload. Example: `["node_modules", "*.log", ".env"]`. May be an empty array. |
+| `excludedPaths` | `string[]` | yes | none | Patterns for files and folders to never upload. They match like a `.gitignore` at the workspace root: `vendor` at any depth, `/vendor` and `build/tmp` from the root, a folder with everything in it. Example: `["node_modules", "*.log", ".env"]`. May be an empty array. |
 | `filePermissions` | `integer` 0–511 | no | (server default) | Decimal representation of an octal permission mode applied to uploaded files. `0644` is `420`, `0600` is `384`. SFTP only; FTP makes a best-effort `SITE CHMOD`. |
 | `directoryPermissions` | `integer` 0–511 | no | (server default) | Same as above, for created directories. `0755` is `493`, `0700` is `448`. |
 | `timeOffsetMs` | `integer` | no | `0` | Clock skew in milliseconds (`remote − local`). Detected automatically during Test Connection; `FileDateGuard` subtracts this before comparing timestamps. |
