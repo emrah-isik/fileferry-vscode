@@ -12,6 +12,8 @@
 - Fix (0.16.1): the editor entries are hidden in the left pane of a git diff (#42)
 - **0.16.2 (security):** SFTP uploads keep the file's permissions, and new files are created as 644 instead of 666; a stored password is only used for the destination it was saved for; trusted host keys live in the OS keychain; downloads stay inside the workspace; temporary copies of remote files are private
 - 0.16.2 fixes: an upload to a full disk no longer empties the live file; Remote Files reconnects after the server closed the connection; Set as Default Server works from the context menu
+- 0.16.3: excluded paths match at any depth, like a `.gitignore`; the root path `/` means the top folder of the server; uploading a folder skips excluded files and says how many
+- 0.16.3 fixes: a command in Remote Files stays on the server it was started for, and the panel no longer gets stuck after a quick server switch; cancelling a sync while it compares stops it; a `fileferry.json` with a syntax error is never overwritten; failures on a shared jump host no longer affect other connections
 
 ---
 

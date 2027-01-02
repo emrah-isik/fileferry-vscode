@@ -2,6 +2,29 @@
 
 All notable changes to FileFerry will be documented in this file.
 
+## [0.16.3] - 2027-01-02
+
+A reliability release. Two fixes change what is deployed or where it goes, so read **Changed** before you update.
+
+### Changed
+
+- **Excluded paths match at any depth, like a `.gitignore`.** Excluding `vendor` used to cover only the folder at the workspace root: `api/vendor` was deployed, and Sync could delete it on the server. A name without a slash now matches everywhere, a pattern with a slash belongs to the workspace root, and a matching folder covers everything in it. **Files that were deployed until now can stop being deployed.** Write `/build` to exclude only the top folder and keep `src/build`.
+- **The root path `/` means the top folder of the server.** Uploads used to go to a path relative to the login folder, over FTP sometimes into the folder created just before, and Sync could delete the files it had just uploaded. If your login folder is not the top folder, files that used to land there now go to the real `/`: set the root path to your login folder to keep the old place.
+- **Uploading a folder or several files skips the excluded ones.** FileFerry used to ask about one excluded file, and **Upload anyway** then uploaded all of them, `.env` included. The confirmation and the result now say how many are skipped, and the FileFerry output names them. Upload to Servers skips them too, instead of refusing the whole server. A single excluded file is still asked about.
+
+### Fixed
+
+- **A command in Remote Files stays on the server it was started for.** When the default server changed during a delete, upload, move, duplicate, download or permissions change, or while its prompt was open, the rest ran on the new server. It now stops and says how many items were not processed. Saving an open remote file is protected the same way.
+- **Remote Files no longer gets stuck on the previous server** after switching servers quickly. Refresh had no effect until the window was reloaded.
+- **Uploads from Remote Files no longer hang when the connection is closed under them.** Disconnect Remote Browser now ends a running transfer with an error, and the five-minute idle timer waits until transfers have finished.
+- **Cancelling Sync while it compares stops it.** It used to go on with an incomplete list of remote files and could overwrite newer ones.
+- **A `fileferry.json` with a syntax error is never overwritten.** Changing any setting used to replace the whole file, servers included. FileFerry now refuses to save, says why, and leaves the file as it is.
+- **A refused connection through a jump host no longer cuts other transfers** that use the same jump host.
+- **A jump host that closes the connection during login no longer blocks later connections.** This happened, for example, when a 2FA code was entered too late, and lasted until the window was reloaded.
+- **FTP uploads create a missing folder on servers that answer 553**, such as vsftpd, instead of failing with *Could not create file*.
+- **Edit Server opens the server you clicked**, not the first one.
+- **Documentation:** the configuration reference no longer recommends Sync to Remote for files that a pre-deploy hook builds. Sync compares before the hooks run, so it does not upload them.
+
 ## [0.16.2] - 2027-01-02
 
 A security and reliability release. Update soon if you use FileFerry on a shared machine, or deploy over SFTP to a server with other accounts on it. Stored passwords and trusted hosts are carried over on first start, with nothing to enter again.

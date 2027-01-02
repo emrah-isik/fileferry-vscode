@@ -82,7 +82,7 @@ Beyond deploying individual changes, **FileFerry: Sync to Remote** mirrors your 
 
 - **Sync to Remote**: full-tree one-way mirror (local → remote), from the Command Palette or the status-bar menu
 - **Sync Folder to Remote**: right-click any folder (or several) in the Explorer to mirror just that subtree
-- **Delete extras is off by default** and wrapped in defense-in-depth: a dry-run-first preview of the full plan, a modal confirmation naming the exact delete count, deletes restricted to the mapped remote root (or the folders you right-clicked), and exclude-aware detection so `excludedPaths` / `.fileferryignore` files are never pruned
+- **Delete extras is off by default** and wrapped in defense-in-depth: a dry-run-first preview of the full plan, a modal confirmation naming the exact delete count, deletes restricted to the mapped remote root (or the folders you right-clicked), and exclude-aware detection so files that match `excludedPaths` are never pruned
 - **Back up before deletes**: an on-by-default project setting downloads each to-be-deleted file to `.vscode/fileferry-backups/` first
 - `.git` and `node_modules` are always skipped; synced transfers appear in Upload History under a **Sync** source
 
