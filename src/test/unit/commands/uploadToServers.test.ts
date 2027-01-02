@@ -38,7 +38,15 @@ const mockSummaryToHistoryEntries = summaryToHistoryEntries as jest.Mock;
 mockSummaryToHistoryEntries.mockReturnValue([{ id: 'h-1' }]);
 
 (ScmResourceResolver as jest.Mock).mockImplementation(() => ({ resolve: mockResolve }));
-(PathResolver as jest.Mock).mockImplementation(() => ({ resolveAll: mockResolveAll }));
+// A selection of several files goes through resolveDeployable. Unless a test
+// says otherwise nothing in it is excluded, and mockResolveAll gives the items.
+const mockResolveDeployable = jest.fn();
+const nothingExcluded = (...parameters: unknown[]) => ({ items: mockResolveAll(...parameters), excludedPaths: [] });
+(PathResolver as jest.Mock).mockImplementation(() => ({
+  resolveAll: mockResolveAll,
+  resolveDeployable: (localPaths: string[], ...rest: unknown[]) =>
+    (localPaths.length === 0 ? { items: [], excludedPaths: [] } : mockResolveDeployable(localPaths, ...rest)),
+}));
 (UploadOrchestratorV2 as jest.Mock).mockImplementation(() => ({ upload: mockUpload }));
 const sentinelTransfer = { connect: jest.fn(), disconnect: jest.fn() };
 (createTransferService as jest.Mock).mockReturnValue(sentinelTransfer);
@@ -115,6 +123,7 @@ function dependencies() {
 describe('uploadToServers command', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockResolveDeployable.mockReset().mockImplementation(nothingExcluded);
     mockDateGuardCheck.mockResolvedValue([]);
     mockResolve.mockReturnValue({ toUpload: ['/workspace/src/app.php'], toDelete: [] });
     mockResolveAll.mockReturnValue([{ localPath: '/workspace/src/app.php', remotePath: '/var/www/src/app.php' }]);
@@ -162,6 +171,33 @@ describe('uploadToServers command', () => {
     expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(
       expect.stringContaining('No servers configured')
     );
+  });
+
+  // Register U-03: one excluded file in a folder used to skip the whole server.
+  it('skips excluded files per server and deploys the rest', async () => {
+    const kept = { localPath: '/workspace/src/app.php', remotePath: '/var/www/src/app.php' };
+    mockResolve.mockReturnValue({ toUpload: ['/workspace/src/app.php', '/workspace/src/.env'], toDelete: [] });
+    mockResolveDeployable.mockReturnValue({ items: [kept], excludedPaths: ['/workspace/src/.env'] });
+
+    await uploadToServers(resource, undefined, dependencies());
+
+    expect(mockUpload).toHaveBeenCalledTimes(2);
+    expect(mockUpload.mock.calls[0][0]).toEqual([kept]);
+    expect(vscode.window.showErrorMessage).not.toHaveBeenCalled();
+    expect((mockOutput.appendLine as jest.Mock).mock.calls.map(call => call[0]).join('\n')).toContain('/workspace/src/.env');
+  });
+
+  it('reports a server for which the whole selection is excluded, and deploys to the others', async () => {
+    mockResolveDeployable
+      .mockReturnValueOnce({ items: [], excludedPaths: ['/workspace/src/app.php'] })
+      .mockImplementation(nothingExcluded);
+
+    await uploadToServers(resource, undefined, dependencies());
+
+    expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(
+      'FileFerry: Production: nothing to upload, the selection matches an excluded path.'
+    );
+    expect(mockUpload).toHaveBeenCalledTimes(1);
   });
 
   it('constructs each server\'s orchestrator with the transport matching its type', async () => {

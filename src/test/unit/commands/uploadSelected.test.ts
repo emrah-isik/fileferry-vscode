@@ -38,7 +38,15 @@ const mockSummaryToHistoryEntries = summaryToHistoryEntries as jest.Mock;
 mockSummaryToHistoryEntries.mockReturnValue([{ id: 'h-1' }]);
 
 (ScmResourceResolver as jest.Mock).mockImplementation(() => ({ resolve: mockResolve }));
-(PathResolver as jest.Mock).mockImplementation(() => ({ resolveAll: mockResolveAll }));
+// A selection of several files goes through resolveDeployable. Unless a test
+// says otherwise nothing in it is excluded, and mockResolveAll gives the items.
+const mockResolveDeployable = jest.fn();
+const nothingExcluded = (...parameters: unknown[]) => ({ items: mockResolveAll(...parameters), excludedPaths: [] });
+(PathResolver as jest.Mock).mockImplementation(() => ({
+  resolveAll: mockResolveAll,
+  resolveDeployable: (localPaths: string[], ...rest: unknown[]) =>
+    (localPaths.length === 0 ? { items: [], excludedPaths: [] } : mockResolveDeployable(localPaths, ...rest)),
+}));
 (UploadOrchestratorV2 as jest.Mock).mockImplementation(() => ({ upload: mockUpload }));
 
 const sentinelTransfer = { connect: jest.fn(), disconnect: jest.fn() };
@@ -105,6 +113,7 @@ function pickConfirmation(label: string | undefined): void {
 describe('uploadSelected command', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockResolveDeployable.mockReset().mockImplementation(nothingExcluded);
     mockDateGuardCheck.mockResolvedValue([]);
     mockPartition.mockResolvedValue({
       toUpload: [{ localPath: '/workspace/src/app.php', remotePath: '/var/www/src/app.php' }],
@@ -298,6 +307,51 @@ describe('uploadSelected command', () => {
       (vscode.window.showInformationMessage as jest.Mock).mockResolvedValue(undefined);
       await uploadSelected(resource, undefined, dependencies());
       expect(mockUpload).not.toHaveBeenCalled();
+    });
+  });
+
+  // Register U-03: one excluded file in a folder used to offer "Upload anyway"
+  // for that file, and accepting uploaded every excluded file of the selection.
+  describe('excluded files in a selection of several files', () => {
+    const kept = { localPath: '/workspace/app/x.php', remotePath: '/var/www/app/x.php' };
+
+    beforeEach(() => {
+      (mockContext.globalState.get as jest.Mock).mockReturnValue(false);
+      mockResolve.mockReturnValue({
+        toUpload: ['/workspace/app/.env', '/workspace/app/a.log', '/workspace/app/x.php'], toDelete: [],
+      });
+      mockResolveDeployable.mockReturnValue({
+        items: [kept], excludedPaths: ['/workspace/app/.env', '/workspace/app/a.log'],
+      });
+    });
+
+    it('uploads the other files and says in the confirmation how many are skipped', async () => {
+      pickConfirmation('Upload');
+      await uploadSelected(resource, undefined, dependencies());
+
+      const [, options] = (vscode.window.showQuickPick as jest.Mock).mock.calls[0];
+      expect(options.title).toBe('Upload 1 file to "Production"? 2 excluded files are skipped.');
+      expect(mockUpload.mock.calls[0][0]).toEqual([kept]);
+    });
+
+    it('names the skipped files in the output', async () => {
+      pickConfirmation('Upload');
+      await uploadSelected(resource, undefined, dependencies());
+
+      const lines = (mockOutput.appendLine as jest.Mock).mock.calls.map(call => call[0]).join('\n');
+      expect(lines).toContain('/workspace/app/.env');
+      expect(lines).toContain('/workspace/app/a.log');
+    });
+
+    it('uploads nothing and says so when every file is excluded', async () => {
+      mockResolveDeployable.mockReturnValue({ items: [], excludedPaths: ['/workspace/app/.env', '/workspace/app/a.log'] });
+      await uploadSelected(resource, undefined, dependencies());
+
+      expect(vscode.window.showQuickPick).not.toHaveBeenCalled();
+      expect(mockUpload).not.toHaveBeenCalled();
+      expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(
+        'FileFerry: Nothing to upload. All 2 selected files match an excluded path.'
+      );
     });
   });
 

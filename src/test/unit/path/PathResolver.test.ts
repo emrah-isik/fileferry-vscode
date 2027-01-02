@@ -397,4 +397,29 @@ describe('PathResolver', () => {
       )).toThrow(/excluded/);
     });
   });
+
+  describe('resolveDeployable (register U-03)', () => {
+    const config = { rootPath: '/var/www', mappings: [{ localPath: '/', remotePath: '' }], excludedPaths: ['.env', '*.log'] };
+
+    it('separates excluded files from the ones to deploy', () => {
+      expect(new PathResolver().resolveDeployable(
+        ['/workspace/app/.env', '/workspace/app/a.log', '/workspace/app/x.php'], '/workspace', config
+      )).toEqual({
+        items: [{ localPath: '/workspace/app/x.php', remotePath: '/var/www/app/x.php' }],
+        excludedPaths: ['/workspace/app/.env', '/workspace/app/a.log'],
+      });
+    });
+
+    it('drops the files of FileFerry itself without listing them', () => {
+      expect(new PathResolver().resolveDeployable(['/workspace/.vscode/fileferry.json'], '/workspace', config))
+        .toEqual({ items: [], excludedPaths: [] });
+    });
+
+    it('still throws for a file that has no mapping or lies outside the workspace', () => {
+      expect(() => new PathResolver().resolveDeployable(['/elsewhere/x.php'], '/workspace', config)).toThrow(/outside the workspace/);
+      expect(() => new PathResolver().resolveDeployable(
+        ['/workspace/x.php'], '/workspace', { ...config, mappings: [{ localPath: '/public', remotePath: '' }] }
+      )).toThrow(/No mapping found/);
+    });
+  });
 });

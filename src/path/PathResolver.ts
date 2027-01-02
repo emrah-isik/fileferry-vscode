@@ -14,6 +14,19 @@ interface ServerConfig {
   ignoreExclusions?: boolean;
 }
 
+export interface DeployableItems {
+  items: ResolvedUploadItem[];
+  excludedPaths: string[]; // local paths left out because of the server's excludedPaths
+}
+
+/** The file matches one of the server's excluded paths. */
+export class FileExcludedError extends Error {
+  constructor(readonly localPath: string) {
+    super(`File is excluded: ${localPath}`);
+    this.name = 'FileExcludedError';
+  }
+}
+
 // FileFerry's own workspace artifacts, relative to the workspace root. These are
 // NEVER deployed — publishing your deployment config/history to the server leaks
 // it (server list, paths, credential names), fileferry-history.jsonl changes on
@@ -65,7 +78,7 @@ export class PathResolver {
     // FileFerry's own files are never deployable — checked before (and
     // independent of) user exclusions and ignoreExclusions.
     if (isFileFerryArtifact(relativeLocal)) {
-      throw new Error(`File is excluded: ${localPath}`);
+      throw new FileExcludedError(localPath);
     }
 
     // Check excluded paths using glob matching (gitignore-style patterns)
@@ -74,14 +87,14 @@ export class PathResolver {
     } else for (const pattern of serverConfig.excludedPaths) {
       // Match the full relative path against the pattern
       if (minimatch(relativeLocal, pattern, { matchBase: true, dot: true })) {
-        throw new Error(`File is excluded: ${localPath}`);
+        throw new FileExcludedError(localPath);
       }
       // For bare names without glob chars (e.g. "node_modules", "dist"),
       // also treat them as directory prefixes (gitignore-style)
       if (!pattern.includes('*') && !pattern.includes('?') && !pattern.includes('{')) {
         const excl = pattern.replace(/\/$/, '');
         if (relativeLocal === excl || relativeLocal.startsWith(excl + '/')) {
-          throw new Error(`File is excluded: ${localPath}`);
+          throw new FileExcludedError(localPath);
         }
       }
     }
@@ -136,6 +149,35 @@ export class PathResolver {
     return localPaths
       .filter(p => !isFileFerryArtifact(path.relative(workspaceRoot, p)))
       .map(p => this.resolve(p, workspaceRoot, serverConfig));
+  }
+
+  /**
+   * Like resolveAll, for a selection of several files (register U-03): files
+   * that match an excluded path are left out and listed, not thrown. Asking
+   * about each is no option, and one answer for all of them used to deploy
+   * every excluded file of a folder.
+   */
+  resolveDeployable(
+    localPaths: string[],
+    workspaceRoot: string,
+    serverConfig: ServerConfig
+  ): DeployableItems {
+    const items: ResolvedUploadItem[] = [];
+    const excludedPaths: string[] = [];
+    for (const localPath of localPaths) {
+      if (isFileFerryArtifact(path.relative(workspaceRoot, localPath))) {
+        continue;
+      }
+      try {
+        items.push(this.resolve(localPath, workspaceRoot, serverConfig));
+      } catch (error: unknown) {
+        if (!(error instanceof FileExcludedError)) {
+          throw error;
+        }
+        excludedPaths.push(localPath);
+      }
+    }
+    return { items, excludedPaths };
   }
 
   /**
