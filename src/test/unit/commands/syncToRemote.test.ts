@@ -249,6 +249,28 @@ describe('syncToRemote', () => {
     );
   });
 
+  // Register U-02: the walk returns what it has listed so far when it is
+  // cancelled, and every file missing from that list looked new.
+  it('does nothing when the comparison is cancelled', async () => {
+    mockReconcile.mockReturnValue(planWith({ toUpload: [uploadItem], remoteExtras: ['/var/www/old.php'] }));
+    (vscode.window.withProgress as jest.Mock).mockImplementationOnce(
+      (_options: unknown, task: (progress: unknown, token: unknown) => Promise<unknown>) => {
+        const token = { isCancellationRequested: false };
+        mockWalkRemoteTree.mockImplementationOnce(async () => { token.isCancellationRequested = true; return []; });
+        return task({ report: jest.fn() }, token);
+      }
+    );
+
+    await syncToRemote(dependencies);
+
+    expect(vscode.window.showQuickPick).not.toHaveBeenCalled();
+    expect(mockConfirm).not.toHaveBeenCalled();
+    expect(mockUpload).not.toHaveBeenCalled();
+    expect(vscode.window.showInformationMessage).toHaveBeenCalledWith(
+      'FileFerry: Sync cancelled. Nothing was uploaded or deleted.'
+    );
+  });
+
   it('reports up-to-date and skips everything when there is nothing to do', async () => {
     mockReconcile.mockReturnValue(planWith({ upToDate: [uploadItem] }));
 
