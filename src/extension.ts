@@ -68,6 +68,7 @@ import { VscodeHostKeyProvider, VscodeKeyboardInteractiveProvider } from './ssh/
 import { Client as Ssh2Client } from 'ssh2';
 import { ProtectionSetting } from './deployment/protectionSetting';
 import { protectionGuard } from './deployment/approvedAction';
+import { plainFtpGate } from './deployment/plainFtp';
 import { mutationGuardRegistry } from './deployment/mutationGuard';
 import { SharedClaims } from './deployment/sharedClaims';
 import { vscodeProtectionStorage } from './storage/vscodeProtectionStorage';
@@ -201,7 +202,7 @@ export function activate(context: vscode.ExtensionContext): void {
     ? undefined
     : new ProtectionSetting(vscodeProtectionStorage(context, environmentId, workspaceFolder));
   if (protectionSetting) {
-    mutationGuardRegistry.set(protectionGuard(protectionSetting));
+    mutationGuardRegistry.set(protectionGuard(protectionSetting), plainFtpGate(protectionSetting, vscodeApprovalDialog));
     context.subscriptions.push({ dispose: () => mutationGuardRegistry.clear() });
   }
   const protection: ProtectedDeployments | undefined = protectionSetting && new ProtectedDeployments({

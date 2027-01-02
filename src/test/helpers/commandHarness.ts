@@ -4,6 +4,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { createTransferService } from '../../transferServiceFactory';
 import { protectionGuard } from '../../deployment/approvedAction';
+import { plainFtpGate } from '../../deployment/plainFtp';
 import { guardMutations } from '../../deployment/mutationGuard';
 import { ProtectionSetting } from '../../deployment/protectionSetting';
 import { DeploymentClaims, unsharedClaims } from '../../deployment/protectedDeployment';
@@ -68,7 +69,9 @@ export class CommandHarness {
     this.workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'fileferry-prompts-'));
     (vscode.workspace as unknown as { workspaceFolders: unknown }).workspaceFolders = [{ uri: { fsPath: this.workspace } }];
     this.server.add('/www', '', 1000, 'd');
-    (createTransferService as jest.Mock).mockImplementation(() => guardMutations(this.server.connection(), protectionGuard(this.setting)));
+    (createTransferService as jest.Mock).mockImplementation(() => guardMutations(
+      this.server.connection(), protectionGuard(this.setting), plainFtpGate(this.setting, vscodeApprovalDialog)
+    ));
     this.configure();
     this.connection = new RemoteBrowserConnection(this.credentialManager, this.configManager, this.output);
 

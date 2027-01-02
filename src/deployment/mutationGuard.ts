@@ -19,6 +19,11 @@ export function connectionLabel(target: Pick<ConnectTarget, 'type' | 'host' | 'p
 /** Throws or rejects to refuse a change. Returning or resolving lets it happen. */
 export type MutationGuard = (mutation: Mutation) => void | Promise<void>;
 
+/** Throws or rejects to keep a connection from being made. `interactive`: the user may be asked. */
+export type ConnectionGate = (
+  target: Pick<ConnectTarget, 'type' | 'host' | 'port' | 'username'>, interactive: boolean
+) => Promise<void>;
+
 type ConnectionMember = keyof TransferService | keyof RemoteCommandRunner;
 // For a method that changes the server: what to tell the guard about a call.
 type MutationOf = (...parameters: never[]) => Mutation;
@@ -53,7 +58,7 @@ const MEMBERS: Record<ConnectionMember, 'harmless' | MutationOf> = {
  * upload may create a folder and rename a temporary file.
  */
 export function guardMutations<Connection extends TransferService>(
-  connection: Connection, guard: MutationGuard
+  connection: Connection, guard: MutationGuard, gate?: ConnectionGate
 ): Connection {
   let destination: string | undefined;
   return new Proxy(connection, {
@@ -66,9 +71,10 @@ export function guardMutations<Connection extends TransferService>(
         ? MEMBERS[property as ConnectionMember]
         : undefined;
       if (property === 'connect') {
-        return (...parameters: [ConnectTarget, ...unknown[]]): unknown => {
+        return (...parameters: Parameters<TransferService['connect']>): unknown => {
           destination = connectionLabel(parameters[0]);
-          return member.apply(target, parameters);
+          const connect = (): unknown => member.apply(target, parameters);
+          return gate ? gate(parameters[0], parameters[2]?.interactive !== false).then(connect) : connect();
         };
       }
       if (kind === 'harmless') {
@@ -103,14 +109,19 @@ export function guardMutations<Connection extends TransferService>(
  */
 class MutationGuardRegistry {
   private guard: MutationGuard | null = null;
+  private gate: ConnectionGate | null = null;
 
-  set(guard: MutationGuard): void {
+  set(guard: MutationGuard, gate?: ConnectionGate): void {
     this.guard = guard;
+    this.gate = gate ?? null;
   }
 
   clear(): void {
     this.guard = null;
+    this.gate = null;
   }
+
+  readonly checkConnection: ConnectionGate = async (target, interactive) => this.gate?.(target, interactive);
 
   readonly check: MutationGuard = mutation => this.guard?.(mutation) ?? undefined;
 }
