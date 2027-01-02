@@ -6,7 +6,8 @@ import * as path from 'path';
 //  - browse: remote files opened, created or duplicated from the Remote Files panel
 //  - diff:   remote copies fetched for a comparison
 //  - probe:  the clock-offset probe file
-export type PrivateTempArea = 'browse' | 'diff' | 'probe';
+//  - upload: checked copies for an approved upload that overwrites directly
+export type PrivateTempArea = 'browse' | 'diff' | 'probe' | 'upload';
 
 // Editors report a path in their own normalised form (on Windows the drive
 // letter's case differs from what Node returns), so kept paths are compared

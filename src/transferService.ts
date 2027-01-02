@@ -29,6 +29,11 @@ export type RemoteTarget =
 
 export interface UploadFileOptions {
   newFileMode?: number;
+  /**
+   * The contents that were approved. Other bytes never replace the live file:
+   * the upload fails with ContentChangedError.
+   */
+  expectedSha256?: string;
 }
 
 export interface TransferService {

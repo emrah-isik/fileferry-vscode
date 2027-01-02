@@ -6,6 +6,7 @@ import * as path from 'path';
 import { atomicUploadTempPath } from './atomicUploadTempPath';
 import { UploadPair, UploadResult } from './types';
 import type { ConnectTarget } from './connectTarget';
+import { ContentChangedError, sendVerified, withVerifiedCopy } from './verifiedSource';
 import { resolveAgentSocket } from './ssh/agentResolver';
 import { getRawClient } from './ssh/rawClient';
 import { settleOnEnd } from './ssh/settleOnEnd';
@@ -407,7 +408,7 @@ export class SftpService implements TransferService, RemoteCommandRunner {
     // does not narrow, so an upload without one ends world-writable.
     const putOptions = { writeStreamOptions: { mode: target.mode } };
 
-    await this.writeUpload(client, localPath, target, putOptions);
+    await this.writeUpload(client, localPath, target, putOptions, options?.expectedSha256);
 
     if (target.path !== remotePath) {
       connectProviderRegistry.get().log(`${remotePath} is a link, wrote ${target.path}`);
@@ -418,13 +419,17 @@ export class SftpService implements TransferService, RemoteCommandRunner {
     client: SftpClient,
     localPath: string,
     target: UploadTarget,
-    putOptions: { writeStreamOptions: { mode: number } }
+    putOptions: { writeStreamOptions: { mode: number } },
+    expectedSha256?: string
   ): Promise<void> {
     const sizeBefore = await localFileSize(localPath);
-    const overwriteInPlace = async (): Promise<void> => {
-      await client.put(localPath, target.path, putOptions);
-      await this.assertStoredCompletely(localPath, sizeBefore, target.path);
+    const putDirectly = async (sourcePath: string): Promise<void> => {
+      await client.put(sourcePath, target.path, putOptions);
+      await this.assertStoredCompletely(sourcePath, sizeBefore, target.path);
     };
+    const overwriteInPlace = (): Promise<void> => (expectedSha256 === undefined
+      ? putDirectly(localPath)
+      : withVerifiedCopy(localPath, expectedSha256, putDirectly));
     if (target.overwriteInPlace) {
       return overwriteInPlace();
     }
@@ -433,16 +438,30 @@ export class SftpService implements TransferService, RemoteCommandRunner {
     // If the transfer is interrupted, the original file remains intact.
     // Unique per upload: see atomicUploadTempPath.
     const tempPath = atomicUploadTempPath(target.path);
+    const putTemporary = async (): Promise<void> => {
+      if (expectedSha256 === undefined) {
+        await client.put(localPath, tempPath, putOptions);
+        return;
+      }
+      try {
+        await sendVerified(localPath, expectedSha256, source => client.put(source, tempPath, putOptions));
+      } catch (error: unknown) {
+        if (error instanceof ContentChangedError) {
+          await client.delete(tempPath).catch(() => undefined);
+        }
+        throw error;
+      }
+    };
 
     try {
-      await client.put(localPath, tempPath, putOptions);
+      await putTemporary();
     } catch (err: unknown) {
       const error = err as { code?: string | number; message?: string };
       // Remote directory doesn't exist — create it recursively and retry
       if (error.code === 'ERR_BAD_PATH' || error.message?.includes('No such file')) {
         const remoteDir = path.posix.dirname(target.path);
         await client.mkdir(remoteDir, true);
-        await client.put(localPath, tempPath, putOptions);
+        await putTemporary();
       } else if (isPermissionDenied(error)) {
         // Target file is writable but the directory isn't (common on shared
         // hosting), so creating the sidecar temp file fails. Fall back to a

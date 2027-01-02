@@ -1,5 +1,7 @@
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import { ContentChangedError } from '../../verifiedSource';
 import type { FileEntry, RemoteTarget, TransferService } from '../../transferService';
 
 interface RemoteNode {
@@ -13,6 +15,10 @@ export class InMemoryServer {
   readonly nodes = new Map<string, RemoteNode>([['/', { type: 'd', contents: '', modifyTime: 0 }]]);
   /** What changed the server, in order, for example `upload /www/a.php`. */
   readonly changes: string[] = [];
+  /** How many connections were opened. */
+  connects = 0;
+  /** Runs just before an upload reads its local file. */
+  beforeReading: (localPath: string) => void = () => undefined;
 
   add(remotePath: string, contents = 'remote', modifyTime = 1000, type: RemoteNode['type'] = '-'): void {
     this.nodes.set(remotePath, { type, contents, modifyTime });
@@ -38,10 +44,16 @@ export class InMemoryServer {
     let connected = false;
     return {
       get connected() { return connected; },
-      connect: async () => { connected = true; },
+      connect: async () => { connected = true; this.connects += 1; },
       disconnect: async () => { connected = false; },
-      uploadFile: async (localPath, remotePath) => {
-        this.add(remotePath, fs.readFileSync(localPath, 'utf-8'), Date.now());
+      uploadFile: async (localPath, remotePath, options) => {
+        this.beforeReading(localPath);
+        const contents = fs.readFileSync(localPath, 'utf-8');
+        if (options?.expectedSha256 !== undefined
+          && crypto.createHash('sha256').update(contents).digest('hex') !== options.expectedSha256) {
+          throw new ContentChangedError(localPath);
+        }
+        this.add(remotePath, contents, Date.now());
         change(`upload ${remotePath}`);
       },
       get: async remotePath => Buffer.from(nodes.get(remotePath)!.contents),
