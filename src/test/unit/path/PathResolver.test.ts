@@ -469,4 +469,26 @@ describe('PathResolver', () => {
       )).toThrow(/No mapping found/);
     });
   });
+
+  // Register I-02: the slash was dropped, so paths were relative to the login
+  // folder, and over FTP to whatever folder the previous upload had entered.
+  describe('root path "/"', () => {
+    const config = (remotePath: string) => ({ rootPath: '/', mappings: [{ localPath: '/', remotePath }], excludedPaths: [] });
+
+    it.each([
+      ['', '/workspace/a/b.php', '/a/b.php'],
+      ['', '/workspace', '/'],
+      ['public_html', '/workspace/b.php', '/public_html/b.php'],
+      ['public_html', '/workspace', '/public_html'],
+      ['/public_html', '/workspace/b.php', '/public_html/b.php'],
+    ])('mapping to "%s": %s goes to %s', (mappingRemotePath, localPath, expected) => {
+      expect(resolver.resolve(localPath, workspaceRoot, config(mappingRemotePath)).remotePath).toBe(expected);
+    });
+
+    it.each(['', 'public_html'])('finds the local file again (mapping to "%s")', mappingRemotePath => {
+      const { remotePath } = resolver.resolve('/workspace/a/b.php', workspaceRoot, config(mappingRemotePath));
+      expect(resolver.resolveLocalPath(remotePath, workspaceRoot, config(mappingRemotePath)))
+        .toBe(path.join(workspaceRoot, 'a', 'b.php'));
+    });
+  });
 });

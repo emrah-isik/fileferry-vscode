@@ -81,7 +81,7 @@ Each entry in the `servers` object is keyed by its display name (the name you se
 | `type` | `"sftp"` \| `"ftp"` \| `"ftps"` \| `"ftps-implicit"` | yes | none | Connection protocol. `ftps` is explicit TLS (AUTH TLS on port 21); `ftps-implicit` is implicit TLS (port 990). |
 | `credentialId` | `string` (UUID) | yes | none | UUID of the credential entry in the OS keychain. Created via `FileFerry: Manage SSH Credentials`. |
 | `credentialName` | `string` | yes | none | Human-readable credential name. Used as a documentation aid and as a fallback label when the UUID cannot be resolved (e.g. teammate hasn't set up credentials yet). |
-| `rootPath` | `string` | yes | none | Absolute path on the remote server. All path mappings resolve relative to this. Example: `/var/www`. |
+| `rootPath` | `string` | yes | none | Absolute path on the remote server. All path mappings resolve relative to this. Example: `/var/www`. `/` is the top folder of the server as your login sees it, which is not always your login folder. |
 | `mappings` | `array` | yes | none | Local-to-remote path mappings. See [Path Mappings](#path-mappings). |
 | `excludedPaths` | `string[]` | yes | none | Patterns for files and folders to never upload. They match like a `.gitignore` at the workspace root: `vendor` at any depth, `/vendor` and `build/tmp` from the root, a folder with everything in it. Example: `["node_modules", "*.log", ".env"]`. May be an empty array. |
 | `filePermissions` | `integer` 0–511 | no | (server default) | Decimal representation of an octal permission mode applied to uploaded files. `0644` is `420`, `0600` is `384`. SFTP only; FTP makes a best-effort `SITE CHMOD`. |
