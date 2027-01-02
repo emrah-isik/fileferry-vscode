@@ -79,7 +79,10 @@ export class FtpService implements TransferService {
       await this.client.uploadFrom(fs.createReadStream(localPath), tempPath);
     } catch (err: unknown) {
       const msg = (err as Error).message ?? '';
-      if (msg.includes('No such file') || msg.includes('550')) {
+      // 553 can mean either: vsftpd answers it for a missing folder as well as
+      // for a folder that refuses new files (register AR-3).
+      if (msg.includes('No such file') || msg.includes('550')
+        || (/^553\b/.test(msg) && !(await this.canEnterDirectory(path.posix.dirname(remotePath))))) {
         const remoteDir = path.posix.dirname(remotePath);
         await this.client.ensureDir(remoteDir);
         await this.client.uploadFrom(fs.createReadStream(localPath), tempPath);
@@ -103,6 +106,15 @@ export class FtpService implements TransferService {
         // Best effort cleanup
       }
       throw err;
+    }
+  }
+
+  private async canEnterDirectory(remotePath: string): Promise<boolean> {
+    try {
+      await this.client!.cd(remotePath);
+      return true;
+    } catch {
+      return false;
     }
   }
 

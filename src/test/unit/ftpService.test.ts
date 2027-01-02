@@ -263,6 +263,18 @@ describe('FtpService', () => {
       expect(mockClient.rename).not.toHaveBeenCalled();
     });
 
+    // Register AR-3: vsftpd answers 553 for a missing folder too.
+    it('creates a missing folder when the server answers 553 for it', async () => {
+      mockClient.uploadFrom
+        .mockRejectedValueOnce(new Error('553 Could not create file.'))
+        .mockResolvedValueOnce(undefined);
+      mockClient.cd.mockRejectedValueOnce(new Error('550 Failed to change directory.'));
+      await service.uploadFile('/local/f.txt', '/remote/new/f.txt');
+      expect(mockClient.ensureDir).toHaveBeenCalledWith('/remote/new');
+      expect(mockClient.uploadFrom).toHaveBeenNthCalledWith(2, 'mock-read-stream', tempFor('/remote/new/f.txt'));
+      expect(mockClient.rename).toHaveBeenCalledWith(tempFor('/remote/new/f.txt'), '/remote/new/f.txt');
+    });
+
     it('falls back to direct overwrite on "Permission denied" message', async () => {
       mockClient.uploadFrom
         .mockRejectedValueOnce(new Error('Permission denied'))
