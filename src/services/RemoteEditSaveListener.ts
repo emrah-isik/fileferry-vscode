@@ -138,7 +138,10 @@ export class RemoteEditSaveListener {
     interactive: boolean,
     keepMark: number
   ): Promise<void> {
-    const { connection, configManager, output } = this.dependencies;
+    const { configManager, output } = this.dependencies;
+    // Bound to the file's own server: the conflict prompt below can stay open
+    // while the default server changes (register B-01).
+    const connection = this.dependencies.connection.forServer(session.serverId);
 
     const config = await configManager.getConfig();
     if (!config || !config.defaultServerId) {
@@ -225,7 +228,7 @@ export class RemoteEditSaveListener {
     fileName: string,
     interactive: boolean
   ): Promise<ConflictCheckResult> {
-    const { connection } = this.dependencies;
+    const connection = this.dependencies.connection.forServer(session.serverId);
 
     // Fail closed (D4): an unreadable mtime is a suspected conflict, never
     // "no conflict". Precedent: the v0.9.0 NaN-mtime bug silently disabled
@@ -348,7 +351,7 @@ export class RemoteEditSaveListener {
     // (the hash check would compare the remote against pre-edit content).
     let downloadedMtimeMs = Number.NaN; // NaN fails closed; the hash check rescues
     try {
-      const remoteStat = await this.dependencies.connection.statRemote(session.remotePath);
+      const remoteStat = await this.dependencies.connection.forServer(session.serverId).statRemote(session.remotePath);
       if (remoteStat) {
         downloadedMtimeMs = remoteStat.mtime.getTime();
       }

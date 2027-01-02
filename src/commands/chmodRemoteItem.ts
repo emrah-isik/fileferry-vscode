@@ -1,11 +1,11 @@
 import * as vscode from 'vscode';
 import { RemoteFileItem } from '../remoteBrowser/RemoteFileItem';
-import { RemoteBrowserConnection } from '../remoteBrowser/RemoteBrowserConnection';
+import { DefaultServerChangedError, RemoteOperations, showBatchStopped } from '../remoteBrowser/serverBoundOperations';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
 import { validateOctalFileMode } from '../utils/validation';
 
 export interface ChmodRemoteItemDependencies {
-  connection: RemoteBrowserConnection;
+  connection: RemoteOperations;
   configManager: ProjectConfigManager;
   output: vscode.OutputChannel;
   refresh: () => void;
@@ -86,6 +86,7 @@ export async function chmodRemoteItem(
 
   const failures: { name: string; message: string }[] = [];
   let changedCount = 0;
+  let stopped = false;
 
   await vscode.window.withProgress(
     {
@@ -99,6 +100,10 @@ export async function chmodRemoteItem(
           await connection.chmod(entry.remotePath, mode);
           changedCount++;
         } catch (err: unknown) {
+          if (err instanceof DefaultServerChangedError) {
+            stopped = true;
+            break;
+          }
           const message = err instanceof Error ? err.message : String(err);
           failures.push({ name: entry.name, message });
         }
@@ -111,6 +116,10 @@ export async function chmodRemoteItem(
     vscode.window.showErrorMessage(
       `FileFerry: Failed to change permissions of ${failures.length} of ${entries.length} items — ${failureDescriptions.join('; ')}`
     );
+  }
+
+  if (stopped) {
+    showBatchStopped(entries.length - changedCount - failures.length, entries.length, 'items');
   }
 
   if (changedCount > 0) {

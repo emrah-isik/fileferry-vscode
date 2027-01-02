@@ -33,6 +33,7 @@ const BASE_MTIME_MS = new Date('2026-07-31T10:00:00Z').getTime();
 const EDITED_CONTENT = Buffer.from('<?php echo "edited";');
 
 const mockConnection = {
+  forServer: () => mockConnection,
   // save-listener surface
   statRemote: jest.fn(),
   downloadFile: jest.fn(),

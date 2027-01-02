@@ -2,13 +2,13 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs/promises';
 import { RemoteEntry } from '../remoteBrowser/RemoteFileItem';
-import { RemoteBrowserConnection } from '../remoteBrowser/RemoteBrowserConnection';
+import { DefaultServerChangedError, RemoteOperations, showBatchStopped } from '../remoteBrowser/serverBoundOperations';
 import { PathResolver } from '../path/PathResolver';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
 
 export async function downloadToWorkspace(
   entries: RemoteEntry[],
-  connection: RemoteBrowserConnection,
+  connection: RemoteOperations,
   configManager: ProjectConfigManager
 ): Promise<void> {
   if (entries.length === 0) {
@@ -75,6 +75,7 @@ export async function downloadToWorkspace(
 
   const failures: { name: string; message: string }[] = [];
   let downloadedCount = 0;
+  let stopped = false;
 
   const progressOptions: vscode.ProgressOptions = isMultiTarget
     ? {
@@ -97,6 +98,10 @@ export async function downloadToWorkspace(
         await fs.writeFile(downloadTask.localPath, content);
         downloadedCount++;
       } catch (err: unknown) {
+        if (err instanceof DefaultServerChangedError) {
+          stopped = true;
+          break;
+        }
         const message = err instanceof Error ? err.message : String(err);
         failures.push({ name: downloadTask.entry.name, message });
       }
@@ -110,6 +115,10 @@ export async function downloadToWorkspace(
     vscode.window.showErrorMessage(
       `FileFerry: Failed to download ${failures.length} of ${downloadTasks.length} files — ${failureDescriptions.join('; ')}`
     );
+  }
+
+  if (stopped) {
+    showBatchStopped(downloadTasks.length - downloadedCount - failures.length, downloadTasks.length, 'files');
   }
 
   if (downloadedCount === 0) {

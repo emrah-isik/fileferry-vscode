@@ -1,14 +1,14 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { RemoteFileItem, RemoteEntry } from '../remoteBrowser/RemoteFileItem';
-import { RemoteBrowserConnection } from '../remoteBrowser/RemoteBrowserConnection';
+import { DefaultServerChangedError, RemoteOperations, showBatchStopped } from '../remoteBrowser/serverBoundOperations';
 import { RemoteEditSessionRegistry } from '../services/RemoteEditSessionRegistry';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
 import { pickRemoteDirectory } from './pickRemoteDirectory';
 import { dropDescendantTargets } from './remoteTargets';
 
 export interface MoveRemoteItemDependencies {
-  connection: RemoteBrowserConnection;
+  connection: RemoteOperations;
   configManager: ProjectConfigManager;
   registry: RemoteEditSessionRegistry;
   output: vscode.OutputChannel;
@@ -114,6 +114,7 @@ export async function moveRemoteItem(
   const failures: { name: string; message: string }[] = [];
   const collidedNames: string[] = [];
   let movedCount = 0;
+  let stopped = false;
 
   await vscode.window.withProgress(
     {
@@ -134,6 +135,10 @@ export async function moveRemoteItem(
           registry.rewriteRemotePath(serverId, entry.remotePath, newPath);
           movedCount++;
         } catch (err: unknown) {
+          if (err instanceof DefaultServerChangedError) {
+            stopped = true;
+            break;
+          }
           const message = err instanceof Error ? err.message : String(err);
           failures.push({ name: entry.name, message });
         }
@@ -145,6 +150,12 @@ export async function moveRemoteItem(
     const failureDescriptions = failures.map(failure => `${failure.name}: ${failure.message}`);
     vscode.window.showErrorMessage(
       `FileFerry: Failed to move ${failures.length} of ${movableEntries.length} items — ${failureDescriptions.join('; ')}`
+    );
+  }
+
+  if (stopped) {
+    showBatchStopped(
+      movableEntries.length - movedCount - collidedNames.length - failures.length, movableEntries.length, 'items'
     );
   }
 

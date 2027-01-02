@@ -1,13 +1,13 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { RemoteEntry } from '../remoteBrowser/RemoteFileItem';
-import { RemoteBrowserConnection } from '../remoteBrowser/RemoteBrowserConnection';
+import { RemoteOperations } from '../remoteBrowser/serverBoundOperations';
 import { RemoteEditSessionRegistry } from '../services/RemoteEditSessionRegistry';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
 import { validateRemoteEntryName } from '../utils/validation';
 
 export interface RenameRemoteItemDependencies {
-  connection: RemoteBrowserConnection;
+  connection: RemoteOperations;
   configManager: ProjectConfigManager;
   registry: RemoteEditSessionRegistry;
   output: vscode.OutputChannel;

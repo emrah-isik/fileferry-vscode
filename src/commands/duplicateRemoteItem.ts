@@ -3,7 +3,7 @@ import * as path from 'path';
 import { privateTempDirectory } from '../services/PrivateTempDirectory';
 import * as crypto from 'crypto';
 import { RemoteFileItem, RemoteEntry, formatSize } from '../remoteBrowser/RemoteFileItem';
-import { RemoteBrowserConnection } from '../remoteBrowser/RemoteBrowserConnection';
+import { DefaultServerChangedError, RemoteOperations, showBatchStopped } from '../remoteBrowser/serverBoundOperations';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
 import { ProjectConfig } from '../models/ProjectConfig';
 import { UploadHistoryService } from '../services/UploadHistoryService';
@@ -17,7 +17,7 @@ import { walkRemoteTreeStrict, RemoteTreeSnapshot } from '../services/StrictRemo
 const MAX_COPY_NUMBER = 9;
 
 export interface DuplicateRemoteItemDependencies {
-  connection: RemoteBrowserConnection;
+  connection: RemoteOperations;
   configManager: ProjectConfigManager;
   output: vscode.OutputChannel;
   refresh: () => void;
@@ -25,6 +25,14 @@ export interface DuplicateRemoteItemDependencies {
 
 // The default jest/withProgress mocks call the task without a token, and a
 // single-file copy never needs one — treat it as optional everywhere.
+interface FolderCopyOutcome {
+  copied: number;
+  remaining: number;
+  failures: { label: string; message: string }[];
+  // The default server changed; the rest of the tree was left alone.
+  stopped: boolean;
+}
+
 type ProgressReporter = { report(value: { message?: string }): void } | undefined;
 type CancellationTokenLike = { readonly isCancellationRequested: boolean } | undefined;
 
@@ -224,7 +232,7 @@ async function duplicateSingleFolder(
   }
 
   const historyEntries: UploadHistoryEntry[] = [];
-  const outcome = { copied: 0, remaining: 0, failures: [] as { label: string; message: string }[] };
+  const outcome: FolderCopyOutcome = { copied: 0, remaining: 0, failures: [], stopped: false };
 
   await vscode.window.withProgress(
     {
@@ -240,6 +248,7 @@ async function duplicateSingleFolder(
       outcome.copied = result.copied;
       outcome.remaining = result.remaining;
       outcome.failures = result.failures;
+      outcome.stopped = result.stopped;
     }
   );
 
@@ -324,6 +333,8 @@ async function duplicateMany(
   const skippedNames: string[] = [];
   let copiedCount = 0;
   let remainingCount = 0;
+  let processedCount = 0;
+  let stopped = false;
 
   await vscode.window.withProgress(
     {
@@ -344,11 +355,17 @@ async function duplicateMany(
         try {
           newPath = await findAvailableCopyPath(entry, connection);
         } catch (err: unknown) {
+          if (err instanceof DefaultServerChangedError) {
+            stopped = true;
+            break;
+          }
+          processedCount++;
           const message = err instanceof Error ? err.message : String(err);
           failures.push({ label: entry.name, message });
           continue;
         }
         if (newPath === null) {
+          processedCount++;
           skippedNames.push(entry.name);
           continue;
         }
@@ -362,8 +379,16 @@ async function duplicateMany(
           copiedCount += result.copied;
           remainingCount += result.remaining;
           failures.push(...result.failures);
+          if (result.stopped) {
+            stopped = true;
+            break;
+          }
         } else {
           const result = await transferRemoteFile(entry.name, entry.remotePath, newPath, connection, entry.mode);
+          if (result.serverChanged) {
+            stopped = true;
+            break;
+          }
           historyEntries.push(makeHistoryEntry(config, serverName, result.tempPath, newPath, result.error));
           if (result.error !== undefined) {
             failures.push({ label: entry.name, message: result.error });
@@ -371,6 +396,7 @@ async function duplicateMany(
             copiedCount++;
           }
         }
+        processedCount++;
       }
     }
   );
@@ -382,6 +408,10 @@ async function duplicateMany(
     vscode.window.showErrorMessage(
       `FileFerry: Failed to duplicate ${failures.length} of ${entries.length} ${folderEntries.length > 0 ? 'items' : 'files'} — ${failureDescriptions.join('; ')}`
     );
+  }
+
+  if (stopped) {
+    showBatchStopped(entries.length - processedCount, entries.length, folderEntries.length > 0 ? 'items' : 'files');
   }
 
   if (copiedCount > 0 || skippedNames.length > 0 || remainingCount > 0) {
@@ -422,7 +452,7 @@ function siblingPath(remotePath: string, name: string): string {
 // One exists() probe per attempt, sequential; null when every name is taken.
 async function findAvailableCopyPath(
   entry: RemoteEntry,
-  connection: RemoteBrowserConnection
+  connection: RemoteOperations
 ): Promise<string | null> {
   for (let copyNumber = 1; copyNumber <= MAX_COPY_NUMBER; copyNumber++) {
     const candidatePath = siblingPath(entry.remotePath, copyName(entry, copyNumber));
@@ -439,7 +469,7 @@ function plannedFileCount(entry: RemoteEntry, snapshots: Map<string, RemoteTreeS
   return isFolderLike(entry) ? snapshots.get(entry.remotePath)?.files.length ?? 0 : 1;
 }
 
-async function scanFolder(entry: RemoteEntry, connection: RemoteBrowserConnection): Promise<RemoteTreeSnapshot> {
+async function scanFolder(entry: RemoteEntry, connection: RemoteOperations): Promise<RemoteTreeSnapshot> {
   return await vscode.window.withProgress(
     { location: vscode.ProgressLocation.Window, title: `Scanning ${entry.name}...` },
     () => walkRemoteTreeStrict(connection, entry.remotePath)
@@ -471,14 +501,15 @@ async function copyFolderTree(
   snapshot: RemoteTreeSnapshot,
   serverName: string,
   config: ProjectConfig,
-  connection: RemoteBrowserConnection,
+  connection: RemoteOperations,
   historyEntries: UploadHistoryEntry[],
   progress: ProgressReporter,
   token: CancellationTokenLike
-): Promise<{ copied: number; remaining: number; failures: { label: string; message: string }[] }> {
+): Promise<FolderCopyOutcome> {
   const failures: { label: string; message: string }[] = [];
   let copied = 0;
   let remaining = 0;
+  let stopped = false;
 
   for (const directory of [destinationRoot, ...snapshot.directories.map(d => destinationRoot + d.slice(sourceRoot.length))]) {
     if (token?.isCancellationRequested) {
@@ -502,6 +533,10 @@ async function copyFolderTree(
 
     const destinationPath = destinationRoot + file.remotePath.slice(sourceRoot.length);
     const result = await transferRemoteFile(fileName, file.remotePath, destinationPath, connection, file.mode);
+    if (result.serverChanged) {
+      stopped = true;
+      break;
+    }
     historyEntries.push(makeHistoryEntry(config, serverName, result.tempPath, destinationPath, result.error));
     if (result.error !== undefined) {
       failures.push({ label: file.remotePath, message: result.error });
@@ -510,11 +545,11 @@ async function copyFolderTree(
     }
   }
 
-  return { copied, remaining, failures };
+  return { copied, remaining, failures, stopped };
 }
 
 function reportFolderOutcome(
-  outcome: { copied: number; remaining: number; failures: { label: string; message: string }[] },
+  outcome: FolderCopyOutcome,
   totalFiles: number,
   label: string
 ): void {
@@ -523,6 +558,10 @@ function reportFolderOutcome(
     vscode.window.showErrorMessage(
       `FileFerry: Failed to copy ${outcome.failures.length} of ${totalFiles} files — ${failureDescriptions.join('; ')}`
     );
+  }
+  if (outcome.stopped) {
+    showBatchStopped(totalFiles - outcome.copied - outcome.failures.length, totalFiles, 'files');
+    return;
   }
   if (outcome.remaining > 0) {
     vscode.window.showInformationMessage(
@@ -539,9 +578,9 @@ async function transferRemoteFile(
   sourceName: string,
   sourceRemotePath: string,
   destinationPath: string,
-  connection: RemoteBrowserConnection,
+  connection: RemoteOperations,
   sourceMode?: string
-): Promise<{ tempPath: string; error?: string }> {
+): Promise<{ tempPath: string; error?: string; serverChanged?: boolean }> {
   const hash = crypto.createHash('md5').update(sourceRemotePath).digest('hex').slice(0, 8);
   let tempPath = `${sourceName}.duplicate.${hash}`;
 
@@ -558,7 +597,7 @@ async function transferRemoteFile(
     }
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
-    return { tempPath, error: message };
+    return { tempPath, error: message, serverChanged: err instanceof DefaultServerChangedError };
   } finally {
     await privateTempDirectory.remove(tempPath);
   }

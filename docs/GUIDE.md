@@ -350,6 +350,7 @@ Features:
 - **Multi-select**: Ctrl/Shift-click several rows; Delete, Download, Copy Path, Duplicate, Move, and Change Permissions all operate on the whole selection. A context-menu command only appears when it applies to *every* selected row (stock VS Code behaviour), so e.g. a mixed file+folder selection won't offer file-only commands
 - Path indicator shows your current location
 - Use `FileFerry: Go to Remote Path` to jump to a specific directory. A path that cannot be listed shows an error row once; the next refresh returns to the server's root path, and switching servers never carries a navigated path along
+- A command belongs to the server whose files you started it on. If the default server changes while it is running or while its prompt is open, it stops, tells you how many items were not processed, and does nothing on the new server
 - The terminal icon in the panel title opens a shell in the folder the panel is showing; right-click any folder for **Open SSH Terminal Here**: see [Open SSH Terminal](#open-ssh-terminal)
 - Use `FileFerry: Disconnect Remote Browser` to close the connection: the panel shows a **Disconnected** row and stays offline until you click it (or navigate/refresh explicitly); internal refreshes never reconnect behind your back. The command also drains pooled jump-host connections: idle hops close immediately, hops still under a live session (a running deploy, an open SSH terminal) close when that session ends
 

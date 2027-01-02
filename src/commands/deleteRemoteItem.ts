@@ -1,11 +1,11 @@
 import * as vscode from 'vscode';
 import { RemoteFileItem } from '../remoteBrowser/RemoteFileItem';
-import { RemoteBrowserConnection } from '../remoteBrowser/RemoteBrowserConnection';
+import { DefaultServerChangedError, RemoteOperations, showBatchStopped } from '../remoteBrowser/serverBoundOperations';
 import { dropDescendantTargets, describeRemotePaths } from './remoteTargets';
 
 export async function deleteRemoteItem(
   targets: RemoteFileItem[],
-  connection: RemoteBrowserConnection,
+  connection: RemoteOperations,
   refresh: () => void
 ): Promise<void> {
   // Deleting a selected folder deletes its selected children with it — drop
@@ -44,6 +44,7 @@ export async function deleteRemoteItem(
 
   const failures: { name: string; message: string }[] = [];
   let deletedCount = 0;
+  let stopped = false;
 
   await vscode.window.withProgress(
     {
@@ -62,6 +63,10 @@ export async function deleteRemoteItem(
           }
           deletedCount++;
         } catch (err: unknown) {
+          if (err instanceof DefaultServerChangedError) {
+            stopped = true;
+            break;
+          }
           const message = err instanceof Error ? err.message : String(err);
           failures.push({ name: entry.name, message });
         }
@@ -76,6 +81,10 @@ export async function deleteRemoteItem(
     vscode.window.showErrorMessage(
       `FileFerry: Failed to delete ${failures.length} of ${dedupedTargets.length} items — ${failureDescriptions.join('; ')}`
     );
+  }
+
+  if (stopped) {
+    showBatchStopped(dedupedTargets.length - deletedCount - failures.length, dedupedTargets.length, 'items');
   }
 
   if (deletedCount > 0) {

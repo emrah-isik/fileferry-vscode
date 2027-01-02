@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { privateTempDirectory } from '../services/PrivateTempDirectory';
 import * as crypto from 'crypto';
 import { RemoteEntry } from '../remoteBrowser/RemoteFileItem';
-import { RemoteBrowserConnection } from '../remoteBrowser/RemoteBrowserConnection';
+import { RemoteOperations } from '../remoteBrowser/serverBoundOperations';
 import { RemoteEditSessionRegistry } from '../services/RemoteEditSessionRegistry';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
 import { ProjectConfig } from '../models/ProjectConfig';
@@ -13,7 +13,7 @@ import { openRemoteFile } from './openRemoteFile';
 
 
 export interface CreateRemoteFileDependencies {
-  connection: RemoteBrowserConnection;
+  connection: RemoteOperations;
   configManager: ProjectConfigManager;
   registry: RemoteEditSessionRegistry;
   output: vscode.OutputChannel;

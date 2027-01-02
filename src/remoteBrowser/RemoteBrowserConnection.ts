@@ -7,8 +7,16 @@ import { toConnectTarget } from '../connectTarget';
 import { JumpHostPool } from '../ssh/JumpHostPool';
 import { ConnectionCancelledError } from '../ssh/connectErrors';
 import { ProjectServer } from '../models/ProjectConfig';
+import { DefaultServerChangedError, RemoteOperations } from './serverBoundOperations';
 
 const IDLE_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
+
+// expectedServerId: the operation belongs to this server and is refused when
+// the default server is another one (see forServer).
+interface OperationOptions {
+  interactive?: boolean;
+  expectedServerId?: string;
+}
 
 // The one connect this shared connection currently has in flight (18a-2b §I
 // wedge fix). Overlapping ensureConnected calls join it instead of racing it,
@@ -127,11 +135,15 @@ export class RemoteBrowserConnection {
   // prompts and fails fast with a typed InteractionRequiredError, which the
   // callers turn into the "Host not verified" placeholder row or the
   // non-modal verification warning.
-  async ensureConnected(options?: { interactive?: boolean }): Promise<void> {
+  async ensureConnected(options?: OperationOptions): Promise<void> {
     const interactive = options?.interactive !== false;
     const config = await this.configManager.getConfig();
     if (!config || !config.defaultServerId) {
       throw new Error('No server configured. Open Deployment Settings to add one.');
+    }
+
+    if (options?.expectedServerId !== undefined && config.defaultServerId !== options.expectedServerId) {
+      throw new DefaultServerChangedError();
     }
 
     const match = await this.configManager.getServerById(config.defaultServerId);
@@ -248,9 +260,45 @@ export class RemoteBrowserConnection {
     inFlight.promise.catch(() => undefined);
   }
 
-  async listDirectory(remotePath: string): Promise<FileEntry[]> {
-    await this.ensureConnected();
+  /**
+   * The operations of this connection, bound to one server (register B-01).
+   * Everything else here follows the default server, so a command that prompts
+   * or works through a batch could start on one server and continue on another.
+   */
+  forServer(serverId: string): RemoteOperations {
+    const bound = <Options extends OperationOptions>(options?: Options) =>
+      ({ ...options, expectedServerId: serverId });
+    return {
+      listDirectory: (remotePath, options) => this.listDirectory(remotePath, bound(options)),
+      resolveSymlinkTargets: (entries, parentPath) => this.resolveSymlinkTargets(entries, parentPath),
+      downloadFile: (remotePath, options) => this.downloadFile(remotePath, bound(options)),
+      uploadFile: (localPath, remotePath, options) => this.uploadFile(localPath, remotePath, bound(options)),
+      statRemote: (remotePath, options) => this.statRemote(remotePath, bound(options)),
+      statRemoteType: (remotePath, options) => this.statRemoteType(remotePath, bound(options)),
+      exists: (remotePath, options) => this.exists(remotePath, bound(options)),
+      createDirectory: (remotePath, options) => this.createDirectory(remotePath, bound(options)),
+      rename: (oldPath, newPath, options) => this.rename(oldPath, newPath, bound(options)),
+      chmod: (remotePath, mode, options) => this.chmod(remotePath, mode, bound(options)),
+      deleteRemoteFile: (remotePath, options) => this.deleteRemoteFile(remotePath, bound(options)),
+      deleteRemoteDirectory: (remotePath, options) => this.deleteRemoteDirectory(remotePath, bound(options)),
+      getCurrentServerId: () => serverId,
+      getRootPath: () => this.getRootPath(),
+    };
+  }
+
+  private async prepareOperation(options?: OperationOptions): Promise<void> {
+    await this.ensureConnected(options);
+    // The default may also have changed while the connect was running.
+    if (options?.expectedServerId !== undefined
+      && this.currentServerId !== null
+      && this.currentServerId !== options.expectedServerId) {
+      throw new DefaultServerChangedError();
+    }
     this.resetIdleTimer();
+  }
+
+  async listDirectory(remotePath: string, options?: OperationOptions): Promise<FileEntry[]> {
+    await this.prepareOperation(options);
     return this.sftp.listDirectoryDetailed(remotePath);
   }
 
@@ -272,19 +320,17 @@ export class RemoteBrowserConnection {
     return result;
   }
 
-  async downloadFile(remotePath: string, options?: { interactive?: boolean }): Promise<Buffer> {
-    await this.ensureConnected(options);
-    this.resetIdleTimer();
+  async downloadFile(remotePath: string, options?: OperationOptions): Promise<Buffer> {
+    await this.prepareOperation(options);
     return this.sftp.get(remotePath);
   }
 
   async uploadFile(
     localPath: string,
     remotePath: string,
-    options?: { interactive?: boolean; newFileMode?: number }
+    options?: OperationOptions & { newFileMode?: number }
   ): Promise<void> {
-    await this.ensureConnected(options);
-    this.resetIdleTimer();
+    await this.prepareOperation(options);
     if (options?.newFileMode !== undefined) {
       await this.sftp.uploadFile(localPath, remotePath, { newFileMode: options.newFileMode });
       return;
@@ -292,45 +338,39 @@ export class RemoteBrowserConnection {
     await this.sftp.uploadFile(localPath, remotePath);
   }
 
-  async statRemote(remotePath: string, options?: { interactive?: boolean }): Promise<{ mtime: Date } | null> {
-    await this.ensureConnected(options);
-    this.resetIdleTimer();
+  async statRemote(remotePath: string, options?: OperationOptions): Promise<{ mtime: Date } | null> {
+    await this.prepareOperation(options);
     return this.sftp.stat(remotePath);
   }
 
   // Deliberately non-recursive intent: the caller pre-checks the parent, so a
   // missing parent should surface as an error. On FTP the transport cannot
   // enforce this (see the caveat at FtpService.mkdir).
-  async createDirectory(remotePath: string): Promise<void> {
-    await this.ensureConnected();
-    this.resetIdleTimer();
+  async createDirectory(remotePath: string, options?: OperationOptions): Promise<void> {
+    await this.prepareOperation(options);
     await this.sftp.mkdir(remotePath);
   }
 
-  async exists(remotePath: string): Promise<boolean> {
-    await this.ensureConnected();
-    this.resetIdleTimer();
+  async exists(remotePath: string, options?: OperationOptions): Promise<boolean> {
+    await this.prepareOperation(options);
     return this.sftp.exists(remotePath);
   }
 
   // What sits at this path — 'd', '-', or null when nothing does. One call
   // where exists() would still leave the caller asking "file or folder?" —
   // the collision pre-checks (rename, and later duplicate/move) branch on it.
-  async statRemoteType(remotePath: string): Promise<'d' | '-' | null> {
-    await this.ensureConnected();
-    this.resetIdleTimer();
+  async statRemoteType(remotePath: string, options?: OperationOptions): Promise<'d' | '-' | null> {
+    await this.prepareOperation(options);
     return this.sftp.statType(remotePath);
   }
 
-  async rename(oldPath: string, newPath: string): Promise<void> {
-    await this.ensureConnected();
-    this.resetIdleTimer();
+  async rename(oldPath: string, newPath: string, options?: OperationOptions): Promise<void> {
+    await this.prepareOperation(options);
     await this.sftp.rename(oldPath, newPath);
   }
 
-  async chmod(remotePath: string, mode: number): Promise<void> {
-    await this.ensureConnected();
-    this.resetIdleTimer();
+  async chmod(remotePath: string, mode: number, options?: OperationOptions): Promise<void> {
+    await this.prepareOperation(options);
     await this.sftp.chmod(remotePath, mode);
   }
 
@@ -343,15 +383,13 @@ export class RemoteBrowserConnection {
     return this.currentServerId;
   }
 
-  async deleteRemoteFile(remotePath: string): Promise<void> {
-    await this.ensureConnected();
-    this.resetIdleTimer();
+  async deleteRemoteFile(remotePath: string, options?: OperationOptions): Promise<void> {
+    await this.prepareOperation(options);
     await this.sftp.deleteFile(remotePath);
   }
 
-  async deleteRemoteDirectory(remotePath: string): Promise<void> {
-    await this.ensureConnected();
-    this.resetIdleTimer();
+  async deleteRemoteDirectory(remotePath: string, options?: OperationOptions): Promise<void> {
+    await this.prepareOperation(options);
     await this.sftp.deleteDirectory(remotePath);
   }
 
