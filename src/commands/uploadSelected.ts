@@ -91,6 +91,9 @@ export async function uploadSelected(
   let uploadItems: ResolvedUploadItem[];
   let deleteRemotePaths: string[];
   const confirmation = new UploadConfirmation(dependencies.context.globalState, dependencies.output);
+  if (await dependencies.protection?.hooksChanged(server.id, server.hooks)) {
+    confirmation.markHooksAsChanged();
+  }
   let excludedPaths: string[] = [];
   // With Agent Protection on, every question is part of the one approval
   // dialog. A dry run changes nothing and is the same for everyone.
@@ -235,6 +238,7 @@ export async function uploadSelected(
     showCancelledAfterLocalHooks(localHooks.ranCount);
     return;
   }
+  await dependencies.protection?.rememberHooks(server.id, server.hooks);
 
   const target = toConnectTarget(await dependencies.credentialManager.getWithSecret(server.credentialId), server.type);
   const fileDateGuardEnabled = config.fileDateGuard !== false;

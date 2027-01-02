@@ -193,11 +193,19 @@ export async function uploadToServers(
   // Multi-server has no per-file confirmation, so hooks would otherwise run
   // unseen. When any selected server has hooks, list them before deploying.
   const confirmation = new UploadConfirmation(dependencies.context.globalState, dependencies.output);
+  for (const plan of plans) {
+    if (await dependencies.protection?.hooksChanged(plan.server.id, plan.server.hooks)) {
+      confirmation.markHooksAsChanged();
+    }
+  }
   const hooksConfirmed = await confirmation.confirmHooks(
     plans.map(plan => ({ serverName: plan.serverName, hooks: plan.server.hooks }))
   );
   if (!hooksConfirmed) {
     return;
+  }
+  for (const plan of plans) {
+    await dependencies.protection?.rememberHooks(plan.server.id, plan.server.hooks);
   }
 
   await vscode.window.withProgress(

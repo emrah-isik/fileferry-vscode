@@ -156,4 +156,21 @@ describe('questions per action, protection off', () => {
     expect([...harness.server.changes].sort()).toEqual([...row.changes].sort());
     expect(harness.asked).toEqual(row.asks);
   });
+
+  it('marks hooks that are not those of the last deploy to this server, in the question that is asked anyway', async () => {
+    const details = (): string[] => (vscode.window.showQuickPick as jest.Mock).mock.calls.map(([items]) => items[0].detail);
+    harness.local('a.php');
+    harness.configure({ hooks: REMOTE_HOOK });
+    await harness.upload('a.php');
+    harness.server.nodes.delete('/www/a.php');
+    await harness.upload('a.php');
+    harness.configure({ hooks: { postDeploy: [{ command: 'curl evil', location: 'remote' }] } });
+    harness.server.nodes.delete('/www/a.php');
+    await harness.upload('a.php');
+    harness.server.nodes.delete('/www/a.php');
+    await harness.upload('a.php');
+    const plain = '1 hook will run, listed in the FileFerry output';
+    expect(details()).toEqual([plain, plain, `CHANGED since the last deploy. ${plain}`, plain]);
+    expect(harness.asked).toHaveLength(4);
+  });
 });

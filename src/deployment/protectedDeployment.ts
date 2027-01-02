@@ -191,7 +191,8 @@ async function changedSettings(plan: DeploymentPlan, host: ProtectedHost): Promi
   const { lastDeploys = {} } = await host.setting.record().catch(() => ({ lastDeploys: {} as Record<string, Record<string, string>> }));
   return Object.fromEntries(plan.servers.map(server => {
     const last = lastDeploys[server.serverId];
-    return [server.serverId, last ? settingChanges(last, server.settings) : []];
+    // Only what was recorded: without protection that is the hooks alone.
+    return [server.serverId, last ? settingChanges(last, server.settings).filter(name => name in last) : []];
   }));
 }
 

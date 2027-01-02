@@ -32,6 +32,8 @@ export type ShowConfirmationPick = (
 //
 // showPick / showModalWarning are injected so tests can drive them without VSCode.
 export class UploadConfirmation {
+  private hooksChanged = false;
+
   constructor(
     private globalState: vscode.Memento,
     private output?: vscode.OutputChannel,
@@ -49,6 +51,12 @@ export class UploadConfirmation {
     ) => Thenable<string | undefined> = (message, ...items) =>
       vscode.window.showWarningMessage(message, { modal: true }, ...items)
   ) {}
+
+  // The hooks are not the ones of the last deploy to this server: say so in
+  // the questions that name them. An agent or a teammate may have changed them.
+  markHooksAsChanged(): void {
+    this.hooksChanged = true;
+  }
 
   // excludedCount: files of the selection that match an excluded path and stay
   // behind; the title says so.
@@ -79,7 +87,7 @@ export class UploadConfirmation {
     if (hasHooks) {
       this.logHooks(hookLines);
       const choice = await this.showPick(title, [
-        { label: 'Upload', detail: hookDetail(hookLines.length), action: 'confirm' },
+        { label: 'Upload', detail: this.changedNote() + hookDetail(hookLines.length), action: 'confirm' },
         cancelChoice(),
       ]);
       return choice?.action === 'confirm';
@@ -126,7 +134,7 @@ export class UploadConfirmation {
       this.logHooks(hookLines);
     }
     const proceedDetail = hookLines.length > 0
-      ? hookDetail(hookLines.length)
+      ? this.changedNote() + hookDetail(hookLines.length)
       : 'Deleted files are removed from the server';
     const choice = await this.showPick(title, [
       { label: 'Proceed', detail: proceedDetail, action: 'confirm' },
@@ -151,7 +159,7 @@ export class UploadConfirmation {
       this.logHooks(hookLines);
     }
     const hookNote = hookLines.length > 0
-      ? ` ${hookCountLabel(hookLines.length)} will also run (see the FileFerry output).`
+      ? ` ${hookCountLabel(hookLines.length)} will also run (see the FileFerry output). ${this.changedNote()}`.trimEnd()
       : '';
     // Modal warning (not the dismissable pick): a destructive, irreversible
     // delete must force a deliberate choice. The modal supplies its own Cancel.
@@ -184,7 +192,7 @@ export class UploadConfirmation {
     const choice = await this.showPick(
       `This deploy will run hook commands on ${serverCount} server(s). Continue?`,
       [
-        { label: 'Proceed', detail: 'The commands are listed in the FileFerry output', action: 'confirm' },
+        { label: 'Proceed', detail: `${this.changedNote()}The commands are listed in the FileFerry output`, action: 'confirm' },
         cancelChoice(),
       ]
     );
@@ -212,7 +220,7 @@ export class UploadConfirmation {
     this.logHooks(describeHooks({ preDeploy: localHooks }));
     const commandLabel = localHooks.length === 1 ? '1 local command' : `${localHooks.length} local commands`;
     const choice = await this.showPick(`Run ${commandLabel} on this computer before comparing?`, [
-      { label: 'Run', detail: 'Listed in the FileFerry output. The deploy is asked about afterwards', action: 'confirm' },
+      { label: 'Run', detail: `${this.changedNote()}Listed in the FileFerry output. The deploy is asked about afterwards`, action: 'confirm' },
       cancelChoice(),
     ]);
     return choice?.action === 'confirm';
@@ -243,6 +251,10 @@ export class UploadConfirmation {
       cancelChoice(),
     ]);
     return choice?.action === 'confirm';
+  }
+
+  private changedNote(): string {
+    return this.hooksChanged ? 'CHANGED since the last deploy. ' : '';
   }
 
   // Clears "don't ask again". With a server list, clears those; without one
