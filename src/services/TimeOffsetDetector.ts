@@ -1,10 +1,19 @@
 import { TransferService } from '../transferService';
 import { privateTempDirectory } from './PrivateTempDirectory';
+import { ApprovedAction } from '../deployment/approvedAction';
 
 const REMOTE_PROBE_PATH = '/tmp/.fileferry-time-probe';
 
 export class TimeOffsetDetector {
-  async detect(service: TransferService): Promise<number> {
+  // The one change to a server that Agent Protection never asks about: a fixed
+  // test file, written and removed again.
+  detect(service: TransferService): Promise<number> {
+    return ApprovedAction.run(
+      { uploads: [REMOTE_PROBE_PATH], deletions: [REMOTE_PROBE_PATH] }, () => this.measure(service)
+    );
+  }
+
+  private async measure(service: TransferService): Promise<number> {
     const localTempPath = await privateTempDirectory.write('probe', 'time-probe', 'fileferry-time-probe');
 
     const localBefore = Date.now();

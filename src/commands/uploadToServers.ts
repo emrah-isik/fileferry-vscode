@@ -16,12 +16,14 @@ import { summaryToHistoryEntries } from '../services/summaryToHistoryEntries';
 import { UploadConfirmation } from '../uploadConfirmation';
 import { HookSecretManager } from '../storage/HookSecretManager';
 import { toConnectTarget } from '../connectTarget';
+import type { ProtectedDeployments } from './protectedDeployments';
 
 interface Dependencies {
   credentialManager: CredentialManager;
   configManager: ProjectConfigManager;
   context: vscode.ExtensionContext;
   output: vscode.OutputChannel;
+  protection?: ProtectedDeployments;
 }
 
 interface ServerQuickPickItem extends vscode.QuickPickItem {

@@ -1,4 +1,5 @@
 import { spawn } from 'child_process';
+import { ApprovedAction } from '../deployment/approvedAction';
 import type { CancellationSignal, OutputSink } from '../deployment/hostInterfaces';
 import { RemoteCommandRunner } from '../transferService';
 import { HookCommand, HookLocation } from '../models/ProjectConfig';
@@ -264,8 +265,10 @@ async function runRemoteCommand(
   // Secrets are inlined into the string sent over SSH (sshd's AcceptEnv is
   // usually too restrictive for env injection). The resolved string is passed
   // to exec and NEVER logged — every log line uses hook.command instead.
+  const command = resolveRemoteCommand(hook.command, secretValues);
+  ApprovedAction.running?.commandResolved(hook.command, command);
   const result = await remote.execCommand(
-    resolveRemoteCommand(hook.command, secretValues),
+    command,
     hook.timeoutMs ? { timeoutMs: hook.timeoutMs } : undefined
   );
 

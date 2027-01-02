@@ -65,6 +65,13 @@ import { environmentIdentifier } from './storage/environmentIdentifier';
 import { JumpHostPool } from './ssh/JumpHostPool';
 import { VscodeHostKeyProvider, VscodeKeyboardInteractiveProvider } from './ssh/vscodeConnectProviders';
 import { Client as Ssh2Client } from 'ssh2';
+import { ProtectionSetting } from './deployment/protectionSetting';
+import { protectionGuard } from './deployment/approvedAction';
+import { mutationGuardRegistry } from './deployment/mutationGuard';
+import { unsharedClaims } from './deployment/protectedDeployment';
+import { vscodeProtectionStorage } from './storage/vscodeProtectionStorage';
+import { vscodeApprovalDialog } from './ui/vscodeApprovalDialog';
+import { ProtectedDeployments } from './commands/protectedDeployments';
 
 let output: vscode.OutputChannel;
 
@@ -204,53 +211,68 @@ export function activate(context: vscode.ExtensionContext): void {
     credentialsChangedEmitter.fire();
   }));
 
+  // Agent Protection (feature 45, M2). The guard stands behind every
+  // connection; with protection off it lets everything through.
+  const workspaceFolder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  const protectionSetting = workspaceFolder === undefined
+    ? undefined
+    : new ProtectionSetting(vscodeProtectionStorage(context, environmentId, workspaceFolder));
+  if (protectionSetting) {
+    mutationGuardRegistry.set(protectionGuard(protectionSetting));
+    context.subscriptions.push({ dispose: () => mutationGuardRegistry.clear() });
+  }
+  const protection = protectionSetting && new ProtectedDeployments({
+    context, configManager, credentialManager, output, setting: protectionSetting,
+    dialog: vscodeApprovalDialog, claimsFor: () => unsharedClaims,
+  });
+
   context.subscriptions.push(
     vscode.commands.registerCommand(
       'fileferry.uploadSelected',
       withErrorHandling('uploadSelected',
-        makeUploadSelectedHandler({ credentialManager, configManager, context, output })
+        makeUploadSelectedHandler({ credentialManager, configManager, context, output, protection })
       )
     ),
 
     vscode.commands.registerCommand(
       'fileferry.uploadToServers',
       withErrorHandling('uploadToServers',
-        makeUploadToServersHandler({ credentialManager, configManager, context, output })
+        makeUploadToServersHandler({ credentialManager, configManager, context, output, protection })
       )
     ),
 
     vscode.commands.registerCommand(
       'fileferry.syncToRemote',
       withErrorHandling('syncToRemote',
-        makeSyncToRemoteHandler({ credentialManager, configManager, context, output })
+        makeSyncToRemoteHandler({ credentialManager, configManager, context, output, protection })
       )
     ),
 
     vscode.commands.registerCommand(
       'fileferry.syncFolderToRemote',
       withErrorHandling('syncFolderToRemote',
-        makeSyncFolderToRemoteHandler({ credentialManager, configManager, context, output })
+        makeSyncFolderToRemoteHandler({ credentialManager, configManager, context, output, protection })
       )
     ),
 
     vscode.commands.registerCommand(
       'fileferry.uploadAllChanged',
       withErrorHandling('uploadAllChanged', async () =>
-        uploadAllChanged({ credentialManager, configManager, context, output })
+        uploadAllChanged({ credentialManager, configManager, context, output, protection })
       )
     ),
 
     vscode.commands.registerCommand(
       'fileferry.uploadOnlyNewer',
       withErrorHandling('uploadOnlyNewer', async () =>
-        uploadOnlyNewer({ credentialManager, configManager, context, output })
+        uploadOnlyNewer({ credentialManager, configManager, context, output, protection })
       )
     ),
 
     vscode.commands.registerCommand(
       'fileferry.uploadFromCommits',
       withErrorHandling('uploadFromCommits', async (arg1: unknown, arg2: unknown) =>
-        uploadFromCommits(arg1, arg2, { credentialManager, configManager, context, output })
+        uploadFromCommits(arg1, arg2, { credentialManager, configManager, context, output, protection })
       )
     ),
 
@@ -387,7 +409,7 @@ export function activate(context: vscode.ExtensionContext): void {
       withErrorHandling('changedFiles.uploadSelection', async () =>
         uploadChangedFilesSelection(
           () => changedFilesView.getSelection(),
-          { credentialManager, configManager, context, output }
+          { credentialManager, configManager, context, output, protection }
         )
       )
     ),
@@ -396,7 +418,7 @@ export function activate(context: vscode.ExtensionContext): void {
       withErrorHandling('changedFiles.uploadOnlyNewer', async () =>
         uploadChangedFilesOnlyNewer(
           () => changedFilesView.getSelection(),
-          { credentialManager, configManager, context, output }
+          { credentialManager, configManager, context, output, protection }
         )
       )
     )

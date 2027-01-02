@@ -41,6 +41,7 @@ describe('runServerPlan', () => {
       workspaceRoot: workspace, readServer: async () => current, connectionFor: () => server.connection(),
       isTrusted: true, shell: undefined, hookSecrets: { has: () => false, get: async () => undefined } as never,
       output: { appendLine: jest.fn(), append: jest.fn(), show: jest.fn() } as never, progress: () => undefined, checkClaim: async () => undefined,
+      approve: (_target, work) => work(),
     };
   });
   afterEach(() => fs.rmSync(workspace, { recursive: true, force: true }));

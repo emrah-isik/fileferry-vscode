@@ -1,0 +1,133 @@
+import * as fs from 'fs';
+import * as path from 'path';
+import { CommandHarness } from '../../helpers/commandHarness';
+
+jest.mock('../../../transferServiceFactory', () => ({ createTransferService: jest.fn() }));
+
+// Feature 45, M2, specification B7: which questions each action asks with
+// Agent Protection on. Every one that goes ahead is a modal.
+describe('questions per action, protection on', () => {
+  let harness: CommandHarness;
+  const REMOTE_HOOK = { postDeploy: [{ command: 'reload', location: 'remote' as const }] };
+  const DEPLOY = 'modal: Deploy';
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    harness = new CommandHarness();
+    harness.start();
+    await harness.setting.turnOn();
+  });
+  afterEach(() => harness.stop());
+
+  const expectAsked = (asked: string[], changes: string[]): void => {
+    expect({ asked: harness.asked, changes: [...harness.server.changes].sort(), messages: harness.messages.filter(text => /fail|Nothing was/.test(text)) })
+      .toEqual({ asked, changes: [...changes].sort(), messages: [] });
+  };
+
+  describe('uploads', () => {
+    it('asks once, in the dialog', async () => {
+      harness.local('a.php');
+      await harness.upload('a.php');
+      expectAsked([DEPLOY], ['upload /www/a.php']);
+      expect(harness.modals[0]).toContain('FileFerry: deploy to "Production"?\nSFTP u@h:22');
+    });
+
+    it('ignores "don\'t ask again"', async () => {
+      harness.suppressed = true;
+      harness.local('a.php');
+      await harness.upload('a.php');
+      expectAsked([DEPLOY], ['upload /www/a.php']);
+    });
+
+    it('puts a newer, an excluded and a linked file into the same question', async () => {
+      harness.configure({ type: 'ftp', excludedPaths: ['a.php'] });
+      harness.local('a.php');
+      harness.server.add('/www/a.php', 'x', Date.now() + 60_000, 'l');
+      await harness.upload('a.php');
+      expectAsked([DEPLOY], ['upload /www/a.php']);
+      expect(harness.modals[0]).toContain('(1 newer on the server, 1 behind a link, 1 on an excluded path)');
+    });
+
+    it('names a deletion and the hooks', async () => {
+      harness.configure({ hooks: REMOTE_HOOK });
+      harness.server.add('/www/gone.php');
+      await harness.upload('gone.php');
+      expectAsked([DEPLOY], ['delete /www/gone.php', 'exec reload']);
+      expect(harness.modals[0]).toContain('DELETE /www/gone.php');
+      expect(harness.modals[0]).toContain('on the server: reload');
+    });
+
+    it('only newer: compares on the same connection and deploys the rest', async () => {
+      harness.local('a.php');
+      harness.server.add('/www/a.php', 'x', Date.now() + 60_000);
+      await harness.upload('a.php', { onlyNewer: true });
+      expectAsked([], []);
+      expect(harness.messages[0]).toContain('Everything is up to date');
+      harness.server.add('/www/a.php', 'x', 1000);
+      await harness.upload('a.php', { onlyNewer: true });
+      expectAsked([DEPLOY], ['upload /www/a.php']);
+    });
+
+    it('changes nothing when the dialog is cancelled', async () => {
+      harness.modalAnswer = () => undefined;
+      harness.local('a.php');
+      await harness.upload('a.php');
+      expectAsked(['modal: undefined'], []);
+    });
+
+    it('deploys nothing when the file changes while the dialog is open', async () => {
+      harness.local('a.php');
+      harness.modalAnswer = buttons => { harness.local('a.php', 'agent was here'); return buttons[buttons.length - 1]; };
+      await harness.upload('a.php');
+      expect(harness.server.changes).toEqual([]);
+      expect(harness.messages[0]).toMatch(/Nothing was deployed to "Production": .*a\.php changed/);
+    });
+
+    it('asks again, with what changed, after more than ten minutes', async () => {
+      harness.local('a.php');
+      const start = Date.now();
+      const clock = jest.spyOn(Date, 'now');
+      harness.modalAnswer = buttons => {
+        if (harness.modals.length === 0) {
+          clock.mockReturnValue(start + 11 * 60_000);
+          harness.local('a.php', 'other');
+        }
+        return buttons[buttons.length - 1];
+      };
+      await harness.upload('a.php');
+      clock.mockRestore();
+      expectAsked([DEPLOY, DEPLOY], ['upload /www/a.php']);
+      expect(harness.modals[1]).toContain('IT CHANGED');
+      expect(harness.server.nodes.get('/www/a.php')!.contents).toBe('other');
+    });
+
+    it('marks settings that changed since the last deploy', async () => {
+      harness.local('a.php');
+      await harness.upload('a.php');
+      expect(harness.modals[0]).not.toContain('Changed since');
+      harness.configure({ hooks: REMOTE_HOOK });
+      await harness.upload('a.php');
+      expect(harness.modals[1]).toContain('Changed since the last deploy: hooks');
+    });
+
+    it('logs the history and keeps working after a failure', async () => {
+      harness.local('a.php');
+      await harness.upload('a.php');
+      const history = fs.readFileSync(path.join(harness.workspace, '.vscode', 'fileferry-history.jsonl'), 'utf-8');
+      expect(JSON.parse(history.trim())).toMatchObject({ remotePath: '/www/a.php', result: 'success', trigger: 'manual' });
+      harness.credential = { ...harness.credential, host: '' };
+      jest.spyOn(harness.server, 'connection').mockImplementationOnce(() => { throw new Error('unreachable'); });
+      await harness.upload('a.php');
+      expect(harness.messages[harness.messages.length - 1]).toBe('FileFerry: Nothing was deployed: unreachable');
+      await harness.upload('a.php');
+      expect(harness.server.changes).toHaveLength(2);
+    });
+
+    it('a dry run is as before', async () => {
+      harness.configure({}, { dryRun: true });
+      harness.local('a.php');
+      await harness.upload('a.php');
+      expectAsked([], []);
+    });
+  });
+});

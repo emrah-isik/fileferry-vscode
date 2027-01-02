@@ -1,10 +1,11 @@
 import * as vscode from 'vscode';
+import * as fs from 'fs';
 import * as path from 'path';
 import { ScmResourceResolver } from '../scm/ScmResourceResolver';
 import { PathResolver, ResolvedUploadItem } from '../path/PathResolver';
 import { UploadOrchestratorV2 } from '../services/UploadOrchestratorV2';
 import { createTransferService } from '../transferServiceFactory';
-import { canExec } from '../transferService';
+import { canExec, TransferService } from '../transferService';
 import { FileDateGuard, SkippedItem } from '../services/FileDateGuard';
 import { findLinkedItems, uploadReplacesLinks } from '../services/remoteLinks';
 import { BackupService } from '../services/BackupService';
@@ -19,12 +20,14 @@ import { toConnectTarget } from '../connectTarget';
 import {
   dryRunLocalHooksNote, localHooksHaveRun, LocalHooksFirstResult, runLocalHooksFirst, showCancelledAfterLocalHooks,
 } from './localHooksFirst';
+import type { ProtectedDeployments } from './protectedDeployments';
 
 interface Dependencies {
   credentialManager: CredentialManager;
   configManager: ProjectConfigManager;
   context: vscode.ExtensionContext;
   output: vscode.OutputChannel;
+  protection?: ProtectedDeployments;
 }
 
 export async function uploadSelected(
@@ -89,6 +92,10 @@ export async function uploadSelected(
   let deleteRemotePaths: string[];
   const confirmation = new UploadConfirmation(dependencies.context.globalState, dependencies.output);
   let excludedPaths: string[] = [];
+  // With Agent Protection on, every question is part of the one approval
+  // dialog. A dry run changes nothing and is the same for everyone.
+  const protection = !config.dryRun && await dependencies.protection?.isOn() ? dependencies.protection : undefined;
+  let excludedButChosen = false;
   try {
     if (toUpload.length + toDelete.length > 1) {
       const uploads = pathResolver.resolveDeployable(toUpload, workspaceRoot, serverConfig);
@@ -108,7 +115,8 @@ export async function uploadSelected(
     // Offer force-upload when a file is excluded by ignore patterns
     if (message.startsWith('File is excluded:')) {
       const excludedPath = message.slice('File is excluded:'.length).trim();
-      if (await confirmation.confirmUploadExcluded(excludedPath)) {
+      if (protection || await confirmation.confirmUploadExcluded(excludedPath)) {
+        excludedButChosen = true;
         const forceConfig = { ...serverConfig, ignoreExclusions: true };
         uploadItems = pathResolver.resolveAll(toUpload, workspaceRoot, forceConfig);
         deleteRemotePaths = toDelete.length > 0
@@ -134,6 +142,22 @@ export async function uploadSelected(
       );
       return;
     }
+  }
+
+  if (protection) {
+    const chosenUploads = uploadItems;
+    await protection.deploy(serverName, [{
+      serverId: server.id,
+      serverName,
+      gather: async (connection, current) => ({
+        uploads: options?.onlyNewer
+          ? await newerLocally(chosenUploads, connection, current.server.timeOffsetMs)
+          : chosenUploads,
+        deletions: deleteRemotePaths,
+        excludedLocalPaths: excludedButChosen ? chosenUploads.map(item => item.localPath) : [],
+      }),
+    }], 'manual');
+    return;
   }
 
   // Upload-only-newer (feature 21b): filter out files the remote already holds at the
@@ -327,4 +351,16 @@ export async function uploadSelected(
       }
     }
   );
+}
+
+// Upload only newer with Agent Protection on, over the plan's own connection:
+// missing on the server, or strictly newer here.
+async function newerLocally(
+  items: ResolvedUploadItem[], connection: TransferService, timeOffsetMs = 0
+): Promise<ResolvedUploadItem[]> {
+  const targets = await connection.inspectTargets(items.map(item => item.remotePath));
+  return items.filter(item => {
+    const target = targets.get(item.remotePath);
+    return target?.kind !== 'file' || fs.statSync(item.localPath).mtimeMs > target.modifyTimeMs - timeOffsetMs;
+  });
 }
