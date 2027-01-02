@@ -346,7 +346,7 @@ Browse your remote server's filesystem. Click directories to expand them, click 
 Features:
 
 - File type icons match your VS Code icon theme
-- Persistent connection with automatic idle timeout
+- Persistent connection that closes after 5 minutes without use, never during a running transfer. Disconnecting during a transfer stops it with an error
 - **Multi-select**: Ctrl/Shift-click several rows; Delete, Download, Copy Path, Duplicate, Move, and Change Permissions all operate on the whole selection. A context-menu command only appears when it applies to *every* selected row (stock VS Code behaviour), so e.g. a mixed file+folder selection won't offer file-only commands
 - Path indicator shows your current location
 - Use `FileFerry: Go to Remote Path` to jump to a specific directory. A path that cannot be listed shows an error row once; the next refresh returns to the server's root path, and switching servers never carries a navigated path along

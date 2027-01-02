@@ -38,6 +38,7 @@ export class RemoteBrowserConnection {
   private currentRootPath: string = '/';
   private inFlightConnect: InFlightConnect | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
+  private runningOperations = 0;
   private readonly configSaveSubscription: vscode.Disposable;
   private readonly credentialChangeSubscription: vscode.Disposable;
 
@@ -286,7 +287,12 @@ export class RemoteBrowserConnection {
     };
   }
 
-  private async prepareOperation(options?: OperationOptions): Promise<void> {
+  // Every operation runs through here. The idle timer is off while one runs
+  // (register C-14): it must not close the session under a long transfer.
+  private async runOperation<Result>(
+    options: OperationOptions | undefined,
+    operation: (sftp: TransferService) => Promise<Result>
+  ): Promise<Result> {
     await this.ensureConnected(options);
     // The default may also have changed while the connect was running.
     if (options?.expectedServerId !== undefined
@@ -294,12 +300,20 @@ export class RemoteBrowserConnection {
       && this.currentServerId !== options.expectedServerId) {
       throw new DefaultServerChangedError();
     }
-    this.resetIdleTimer();
+    this.clearIdleTimer();
+    this.runningOperations += 1;
+    try {
+      return await operation(this.sftp);
+    } finally {
+      this.runningOperations -= 1;
+      if (this.runningOperations === 0 && this.sftp.connected) {
+        this.resetIdleTimer();
+      }
+    }
   }
 
   async listDirectory(remotePath: string, options?: OperationOptions): Promise<FileEntry[]> {
-    await this.prepareOperation(options);
-    return this.sftp.listDirectoryDetailed(remotePath);
+    return this.runOperation(options, sftp => sftp.listDirectoryDetailed(remotePath));
   }
 
   async resolveSymlinkTargets(
@@ -321,8 +335,7 @@ export class RemoteBrowserConnection {
   }
 
   async downloadFile(remotePath: string, options?: OperationOptions): Promise<Buffer> {
-    await this.prepareOperation(options);
-    return this.sftp.get(remotePath);
+    return this.runOperation(options, sftp => sftp.get(remotePath));
   }
 
   async uploadFile(
@@ -330,48 +343,40 @@ export class RemoteBrowserConnection {
     remotePath: string,
     options?: OperationOptions & { newFileMode?: number }
   ): Promise<void> {
-    await this.prepareOperation(options);
-    if (options?.newFileMode !== undefined) {
-      await this.sftp.uploadFile(localPath, remotePath, { newFileMode: options.newFileMode });
-      return;
-    }
-    await this.sftp.uploadFile(localPath, remotePath);
+    const newFileMode = options?.newFileMode;
+    await this.runOperation(options, sftp => (newFileMode !== undefined
+      ? sftp.uploadFile(localPath, remotePath, { newFileMode })
+      : sftp.uploadFile(localPath, remotePath)));
   }
 
   async statRemote(remotePath: string, options?: OperationOptions): Promise<{ mtime: Date } | null> {
-    await this.prepareOperation(options);
-    return this.sftp.stat(remotePath);
+    return this.runOperation(options, sftp => sftp.stat(remotePath));
   }
 
   // Deliberately non-recursive intent: the caller pre-checks the parent, so a
   // missing parent should surface as an error. On FTP the transport cannot
   // enforce this (see the caveat at FtpService.mkdir).
   async createDirectory(remotePath: string, options?: OperationOptions): Promise<void> {
-    await this.prepareOperation(options);
-    await this.sftp.mkdir(remotePath);
+    await this.runOperation(options, sftp => sftp.mkdir(remotePath));
   }
 
   async exists(remotePath: string, options?: OperationOptions): Promise<boolean> {
-    await this.prepareOperation(options);
-    return this.sftp.exists(remotePath);
+    return this.runOperation(options, sftp => sftp.exists(remotePath));
   }
 
   // What sits at this path — 'd', '-', or null when nothing does. One call
   // where exists() would still leave the caller asking "file or folder?" —
   // the collision pre-checks (rename, and later duplicate/move) branch on it.
   async statRemoteType(remotePath: string, options?: OperationOptions): Promise<'d' | '-' | null> {
-    await this.prepareOperation(options);
-    return this.sftp.statType(remotePath);
+    return this.runOperation(options, sftp => sftp.statType(remotePath));
   }
 
   async rename(oldPath: string, newPath: string, options?: OperationOptions): Promise<void> {
-    await this.prepareOperation(options);
-    await this.sftp.rename(oldPath, newPath);
+    await this.runOperation(options, sftp => sftp.rename(oldPath, newPath));
   }
 
   async chmod(remotePath: string, mode: number, options?: OperationOptions): Promise<void> {
-    await this.prepareOperation(options);
-    await this.sftp.chmod(remotePath, mode);
+    await this.runOperation(options, sftp => sftp.chmod(remotePath, mode));
   }
 
   /** The server the next operation will run on, whatever is connected now. */
@@ -384,13 +389,11 @@ export class RemoteBrowserConnection {
   }
 
   async deleteRemoteFile(remotePath: string, options?: OperationOptions): Promise<void> {
-    await this.prepareOperation(options);
-    await this.sftp.deleteFile(remotePath);
+    await this.runOperation(options, sftp => sftp.deleteFile(remotePath));
   }
 
   async deleteRemoteDirectory(remotePath: string, options?: OperationOptions): Promise<void> {
-    await this.prepareOperation(options);
-    await this.sftp.deleteDirectory(remotePath);
+    await this.runOperation(options, sftp => sftp.deleteDirectory(remotePath));
   }
 
   async disconnect(): Promise<void> {
