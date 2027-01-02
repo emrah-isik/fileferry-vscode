@@ -22,12 +22,14 @@ import { ProjectConfig, ProjectServer } from '../models/ProjectConfig';
 import { CredentialManager } from '../storage/CredentialManager';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
 import { HookSecretManager } from '../storage/HookSecretManager';
+import type { ProtectedDeployments } from './protectedDeployments';
 
 interface Dependencies {
   credentialManager: CredentialManager;
   configManager: ProjectConfigManager;
   context: vscode.ExtensionContext;
   output: vscode.OutputChannel;
+  protection?: ProtectedDeployments;
 }
 
 interface ServerConfig {

@@ -3,12 +3,14 @@ import { syncFolderToRemote } from './syncToRemote';
 import { normalizeCommandArgs } from '../utils/normalizeCommandArgs';
 import { CredentialManager } from '../storage/CredentialManager';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
+import type { ProtectedDeployments } from './protectedDeployments';
 
 interface Dependencies {
   credentialManager: CredentialManager;
   configManager: ProjectConfigManager;
   context: vscode.ExtensionContext;
   output: vscode.OutputChannel;
+  protection?: ProtectedDeployments;
 }
 
 export function makeSyncFolderToRemoteHandler(dependencies: Dependencies) {

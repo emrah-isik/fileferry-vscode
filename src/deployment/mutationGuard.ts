@@ -1,3 +1,4 @@
+import type { ConnectTarget } from '../connectTarget';
 import type { RemoteCommandRunner, TransferService } from '../transferService';
 
 /** One change to a server that is about to happen. */
@@ -6,10 +7,17 @@ export interface Mutation {
   remotePaths: string[];
   /** The remote command, for `exec`. */
   command?: string;
+  /** Where the connection was told to go; undefined before it connects. */
+  destination?: string;
 }
 
-/** Throws to refuse a change. Returning lets it happen. */
-export type MutationGuard = (mutation: Mutation) => void;
+/** Names a connection by what it was told to dial, aliases not resolved. */
+export function connectionLabel(target: Pick<ConnectTarget, 'type' | 'host' | 'port' | 'username'>): string {
+  return `${target.type} ${target.username}@${target.host}:${target.port}`;
+}
+
+/** Throws or rejects to refuse a change. Returning or resolving lets it happen. */
+export type MutationGuard = (mutation: Mutation) => void | Promise<void>;
 
 type ConnectionMember = keyof TransferService | keyof RemoteCommandRunner;
 // For a method that changes the server: what to tell the guard about a call.
@@ -47,6 +55,7 @@ const MEMBERS: Record<ConnectionMember, 'harmless' | MutationOf> = {
 export function guardMutations<Connection extends TransferService>(
   connection: Connection, guard: MutationGuard
 ): Connection {
+  let destination: string | undefined;
   return new Proxy(connection, {
     get(target, property) {
       const member: unknown = Reflect.get(target, property, target);
@@ -56,20 +65,32 @@ export function guardMutations<Connection extends TransferService>(
       const kind = Object.prototype.hasOwnProperty.call(MEMBERS, property)
         ? MEMBERS[property as ConnectionMember]
         : undefined;
+      if (property === 'connect') {
+        return (...parameters: [ConnectTarget, ...unknown[]]): unknown => {
+          destination = connectionLabel(parameters[0]);
+          return member.apply(target, parameters);
+        };
+      }
       if (kind === 'harmless') {
         return member.bind(target);
       }
       return (...parameters: never[]): unknown => {
-        if (kind === undefined) {
-          guard({ operation: 'unknown', remotePaths: [] });
-          return member.apply(target, parameters);
+        const mutation: Mutation = kind === undefined ? { operation: 'unknown', remotePaths: [] } : kind(...parameters);
+        if (destination !== undefined) {
+          mutation.destination = destination;
         }
+        let verdict: void | Promise<void>;
         try {
-          guard(kind(...parameters));
+          verdict = guard(mutation);
         } catch (error: unknown) {
-          return Promise.reject(error); // these methods all return promises
+          if (kind === undefined) {
+            throw error; // it may not return a promise
+          }
+          return Promise.reject(error);
         }
-        return member.apply(target, parameters);
+        return verdict === undefined
+          ? member.apply(target, parameters)
+          : verdict.then(() => member.apply(target, parameters) as unknown);
       };
     },
   });
@@ -91,7 +112,7 @@ class MutationGuardRegistry {
     this.guard = null;
   }
 
-  readonly check: MutationGuard = mutation => this.guard?.(mutation);
+  readonly check: MutationGuard = mutation => this.guard?.(mutation) ?? undefined;
 }
 
 export const mutationGuardRegistry = new MutationGuardRegistry();

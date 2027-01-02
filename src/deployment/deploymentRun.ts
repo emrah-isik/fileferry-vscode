@@ -30,6 +30,8 @@ export interface RunEnvironment {
   token?: CancellationSignal;
   /** Throws when this window may no longer deploy. */
   checkClaim(): Promise<void>;
+  /** Runs the changes as the approved action they are. */
+  approve<Result>(target: ConnectTargetWithSecret, run: () => Promise<Result>): Promise<Result>;
 }
 
 export type RunResult =
@@ -79,7 +81,7 @@ export async function runServerPlan(plan: ServerPlan, environment: RunEnvironmen
 
     progress('Uploading...');
     const sha256ByPath = new Map(plan.uploads.map(upload => [upload.localPath, upload.sha256]));
-    const summary = await new UploadOrchestratorV2(shared).upload(
+    const summary = await environment.approve(current.target, () => new UploadOrchestratorV2(shared).upload(
       plan.uploads.map(({ localPath, remotePath }) => ({ localPath, remotePath })),
       current.target,
       current.server,
@@ -95,7 +97,7 @@ export async function runServerPlan(plan: ServerPlan, environment: RunEnvironmen
         localPreDeployHooksDone: true,
       },
       { approved: { sha256Of: localPath => sha256ByPath.get(localPath)!, beforeChange: () => environment.checkClaim() } }
-    );
+    ));
     return { state: 'ran', summary };
   } finally {
     await connection.disconnect();
