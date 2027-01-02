@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import type { CancellationToken } from 'vscode';
+import type { CancellationSignal } from '../deployment/hostInterfaces';
 import type { TransferService, FileEntry } from '../transferService';
 import type { RemoteFileEntry } from './SyncReconciler';
 
@@ -23,7 +23,7 @@ function joinRemotePath(directory: string, name: string): string {
 export async function walkRemoteTree(
   transfer: TransferService,
   remoteRoot: string,
-  token?: CancellationToken,
+  token?: CancellationSignal,
   ignoredDirectoryNames: ReadonlySet<string> = new Set(),
   linkDate?: (remotePath: string) => Promise<number | null>
 ): Promise<RemoteFileEntry[]> {

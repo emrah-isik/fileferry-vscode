@@ -331,6 +331,14 @@ describe('syncToRemote', () => {
     expect(remoteIgnored.has('node_modules')).toBe(true);
   });
 
+  it("runs hooks in the user's own shell", async () => {
+    (vscode.env as { shell?: string }).shell = '/usr/bin/zsh';
+    mockReconcile.mockReturnValue(planWith({ toUpload: [uploadItem] }));
+    await syncToRemote(dependencies);
+    (vscode.env as { shell?: string }).shell = undefined;
+    expect(mockUpload.mock.calls[0][5].shell).toBe('/usr/bin/zsh');
+  });
+
   describe('links on the server (register M2-3)', () => {
     const askedDate = async (remotePath: string): Promise<number | null> => mockWalkRemoteTree.mock.calls[0][4](remotePath);
     const transfer = { connect: mockConnect, disconnect: mockDisconnect, statType: jest.fn(), stat: jest.fn() };

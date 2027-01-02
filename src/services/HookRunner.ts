@@ -1,6 +1,5 @@
 import { spawn } from 'child_process';
-import * as vscode from 'vscode';
-import type { CancellationToken, OutputChannel } from 'vscode';
+import type { CancellationSignal, OutputSink } from '../deployment/hostInterfaces';
 import { RemoteCommandRunner } from '../transferService';
 import { HookCommand, HookLocation } from '../models/ProjectConfig';
 import {
@@ -33,8 +32,10 @@ export interface HookRunOptions {
   remote: RemoteCommandRunner | null;  // null when the active transfer can't exec (FTP)
   dryRun: boolean;
   isTrusted: boolean;
-  output: OutputChannel;
-  token?: CancellationToken;
+  // The user's own shell for local commands; undefined means the platform default.
+  shell: string | undefined;
+  output: OutputSink;
+  token?: CancellationSignal;
   // Resolves ${secret:NAME} references. A command that references a secret
   // fails (never runs half-resolved) when this is absent or the name unknown.
   secrets?: HookSecretSource;
@@ -140,7 +141,7 @@ export function preflightHookSecrets(options: {
   preDeploy: HookCommand[];
   postDeploy: HookCommand[];
   secrets?: HookSecretSource;
-  output: OutputChannel;
+  output: OutputSink;
 }): { ok: boolean } {
   const { preDeploy, postDeploy, secrets, output } = options;
   let ok = true;
@@ -292,10 +293,10 @@ function runLocalCommand(
   return new Promise(resolve => {
     // Node's spawn `shell` option accepts a shell PATH and maps the invocation
     // switch itself (`-c` for POSIX, `/d /s /c` for cmd.exe). Passing
-    // vscode.env.shell honours the user's real shell (Git Bash / pwsh / WSL);
+    // the host's shell honours the user's real shell (Git Bash / pwsh / WSL);
     // `true` falls back to Node's platform default when it's unset. Bare
     // `shell: true` would resolve to cmd.exe on Windows and break bash-isms.
-    const shell: string | boolean = vscode.env.shell || true;
+    const shell: string | boolean = options.shell || true;
 
     // Secrets ride in the environment, not the string: each ${secret:NAME}
     // token is rewritten to the shell's own variable reference ($NAME /

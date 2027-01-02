@@ -261,6 +261,7 @@ export async function uploadToServers(
                 workspaceRoot,
                 dryRun: !!config.dryRun,
                 isTrusted: vscode.workspace.isTrusted,
+                shell: vscode.env.shell,
                 output: dependencies.output,
                 secrets: new HookSecretManager(dependencies.context, workspaceRoot),
               }

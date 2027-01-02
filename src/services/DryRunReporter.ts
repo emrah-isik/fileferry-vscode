@@ -1,5 +1,5 @@
 import * as path from 'path';
-import type { OutputChannel } from 'vscode';
+import type { RevealableOutput } from '../deployment/hostInterfaces';
 import { ResolvedUploadItem } from '../path/PathResolver';
 import { ProjectServer } from '../models/ProjectConfig';
 
@@ -12,7 +12,7 @@ export interface DryRunPlan {
 }
 
 export class DryRunReporter {
-  constructor(private readonly output: OutputChannel) {}
+  constructor(private readonly output: RevealableOutput) {}
 
   report(plans: DryRunPlan[]): void {
     this.output.appendLine('──── DRY RUN ────────────────────────────');

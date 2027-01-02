@@ -80,6 +80,7 @@ export async function runLocalHooksFirst(options: LocalHooksFirstOptions): Promi
       remote: null,
       dryRun: false,
       isTrusted: true,
+      shell: vscode.env.shell,
       output: maskedOutput,
       secrets,
       registerSecretValuesForMasking: values => maskedOutput.registerSecretValues(values),

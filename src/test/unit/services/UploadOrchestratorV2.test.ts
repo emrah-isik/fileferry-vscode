@@ -225,6 +225,7 @@ describe('UploadOrchestratorV2 — deploy hooks', () => {
     workspaceRoot: '/workspace',
     dryRun: false,
     isTrusted: true,
+    shell: '/usr/bin/zsh',
     output: { appendLine: jest.fn() } as any,
   };
 
@@ -270,6 +271,15 @@ describe('UploadOrchestratorV2 — deploy hooks', () => {
       remote: null,
       workspaceRoot: '/workspace',
     }));
+  });
+
+  it("hands the user's shell to every hook phase", async () => {
+    const hooks = {
+      preDeploy: [{ command: 'build', location: 'local' }, { command: 'down', location: 'remote' }],
+      postDeploy: [{ command: 'up', location: 'remote' }],
+    };
+    await orchestrator.upload([item('a.php')], credential, serverWithHooks(hooks), [], undefined, hookContext);
+    expect(mockRunHooks.mock.calls.map(call => call[0].shell)).toEqual(Array(3).fill('/usr/bin/zsh'));
   });
 
   it('does not run the local pre-hooks again when the caller has run them (register U-14)', async () => {

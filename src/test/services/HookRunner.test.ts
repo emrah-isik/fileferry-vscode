@@ -40,6 +40,7 @@ function baseOptions(overrides: Partial<HookRunOptions>): HookRunOptions {
     remote: null,
     dryRun: false,
     isTrusted: true,
+    shell: vscode.env.shell,
     output: makeOutput() as unknown as HookRunOptions['output'],
     ...overrides,
   };

@@ -388,6 +388,13 @@ describe('uploadSelected command', () => {
     });
   });
 
+  it("runs hooks in the user's own shell", async () => {
+    (vscode.env as { shell?: string }).shell = '/usr/bin/zsh';
+    await uploadSelected(resource, undefined, dependencies());
+    (vscode.env as { shell?: string }).shell = undefined;
+    expect(mockUpload.mock.calls[0][5].shell).toBe('/usr/bin/zsh');
+  });
+
   describe('links on an FTP server (register B-03)', () => {
     const listing = [{ name: 'app.php', type: 'l' }];
     const answerLinkQuestion = (label: string) => (vscode.window.showQuickPick as jest.Mock).mockImplementation(

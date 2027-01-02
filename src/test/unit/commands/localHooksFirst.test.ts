@@ -50,6 +50,13 @@ describe('runLocalHooksFirst (register U-14)', () => {
     expect(output.appendLine).toHaveBeenCalledWith('token ••••');
   });
 
+  it("runs them in the user's own shell", async () => {
+    (vscode.env as { shell?: string }).shell = '/usr/bin/zsh';
+    await run();
+    (vscode.env as { shell?: string }).shell = undefined;
+    expect(mockRunHooks.mock.calls[0][0].shell).toBe('/usr/bin/zsh');
+  });
+
   it('runs nothing when the user declines', async () => {
     confirmation.confirmLocalHooks.mockResolvedValue(false);
     await expect(run()).resolves.toMatchObject({ proceed: false, ranCount: 0 });
