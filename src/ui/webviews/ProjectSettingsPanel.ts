@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { randomBytes } from 'crypto';
+import { showConfigProblem } from '../configProblem';
 import { ProjectConfigManager } from '../../storage/ProjectConfigManager';
 
 interface Dependencies {
@@ -54,6 +55,16 @@ export class ProjectSettingsPanel {
   }
 
   private async handleMessage(msg: { command: string; value?: unknown }): Promise<void> {
+    try {
+      await this.dispatchMessage(msg);
+    } catch (error: unknown) {
+      // A refused save must not pass in silence, nor stay shown as if saved.
+      vscode.window.showErrorMessage(`FileFerry: ${error instanceof Error ? error.message : String(error)}`);
+      await this.pushConfigUpdate();
+    }
+  }
+
+  private async dispatchMessage(msg: { command: string; value?: unknown }): Promise<void> {
     switch (msg.command) {
       case 'ready':
         await this.sendInitialState();
@@ -109,6 +120,7 @@ export class ProjectSettingsPanel {
   private async sendInitialState(): Promise<void> {
     const config = await this.dependencies.configManager.getConfig();
     this.panel.webview.postMessage({ command: 'init', config });
+    await showConfigProblem(this.dependencies.configManager);
   }
 
   private async pushConfigUpdate(): Promise<void> {

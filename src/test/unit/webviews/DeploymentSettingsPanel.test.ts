@@ -71,6 +71,7 @@ const mockCredentialManager = {
 
 const mockConfigManager = {
   getConfig: jest.fn().mockResolvedValue(configFixture),
+  getConfigProblem: jest.fn().mockResolvedValue(null),
   saveConfig: jest.fn().mockResolvedValue(undefined),
   addServer: jest.fn().mockResolvedValue(undefined),
   removeServer: jest.fn().mockResolvedValue(undefined),
@@ -108,6 +109,23 @@ describe('DeploymentSettingsPanel message handling', () => {
       config: configFixture,
       credentials: credentialsMock,
     }));
+  });
+
+  // Register I-01: a save refused because of a broken fileferry.json.
+  it('shows why a server was not saved, and does not say that it was', async () => {
+    (mockConfigManager.saveConfig as jest.Mock).mockRejectedValueOnce(new Error('a syntax error. Nothing was saved.'));
+    DeploymentSettingsPanel.createOrShow(mockContext, dependencies());
+    const payload = { id: 'srv-1', name: 'Production', type: 'sftp', credentialId: 'cred-1', rootPath: '/var/www' };
+    await messageHandler({ command: 'saveServer', payload });
+    expect(vscode.window.showErrorMessage).toHaveBeenCalledWith('FileFerry: a syntax error. Nothing was saved.');
+    expect(vscode.window.showInformationMessage).not.toHaveBeenCalled();
+  });
+
+  it('says on opening that the configuration cannot be used', async () => {
+    (mockConfigManager.getConfigProblem as jest.Mock).mockResolvedValueOnce('.vscode/fileferry.json has a syntax error.');
+    DeploymentSettingsPanel.createOrShow(mockContext, dependencies());
+    await messageHandler({ command: 'ready' });
+    expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(expect.stringContaining('has a syntax error'));
   });
 
   it('openCredentials forwards the selected credential id so the panel opens on it', async () => {

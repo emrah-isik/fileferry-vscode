@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import { randomBytes } from 'crypto';
 import { CredentialManager } from '../../storage/CredentialManager';
+import { showConfigProblem } from '../configProblem';
 import { ProjectConfigManager } from '../../storage/ProjectConfigManager';
 import { createTransferService } from '../../transferServiceFactory';
 import { toConnectTarget } from '../../connectTarget';
@@ -111,6 +112,9 @@ export class DeploymentSettingsPanel {
     this.handlingOwnMessage = true;
     try {
       await this.dispatchMessage(msg);
+    } catch (error: unknown) {
+      // Nothing above handles it: a refused save must not pass in silence.
+      vscode.window.showErrorMessage(`FileFerry: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       this.handlingOwnMessage = false;
     }
@@ -277,6 +281,7 @@ export class DeploymentSettingsPanel {
     // by scanning hook commands against this list.
     const secretNames = this.dependencies.hookSecretManager?.listNames() ?? [];
     this.panel.webview.postMessage({ command: 'init', config, credentials, secretNames });
+    await showConfigProblem(this.dependencies.configManager);
   }
 
   private postSecretNames(): void {

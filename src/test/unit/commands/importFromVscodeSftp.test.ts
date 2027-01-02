@@ -33,6 +33,7 @@ describe('importFromVscodeSftp', () => {
       readFile: async (absolutePath) => files[absolutePath] ?? null,
       configManager: {
         getConfig: async () => config,
+        getConfigProblem: async () => null,
         saveConfig: async (next) => { writes.push('config'); config = next; },
       },
       credentialManager: {
@@ -65,6 +66,14 @@ describe('importFromVscodeSftp', () => {
   it('errors without a workspace', async () => {
     expect(await importFromVscodeSftp(dependencies({ workspaceRoot: undefined }))).toBe('no-workspace');
     expect(showErrorMessage).toHaveBeenCalledWith(expect.stringMatching(/Open a folder/));
+  });
+
+  it('stops before any prompt or credential when fileferry.json cannot be used (register I-01)', async () => {
+    const withProblem = dependencies();
+    withProblem.configManager.getConfigProblem = async () => '.vscode/fileferry.json has a syntax error.';
+    expect(await importFromVscodeSftp(withProblem)).toBe('invalid');
+    expect(showErrorMessage).toHaveBeenCalledWith(expect.stringMatching(/syntax error/));
+    expect(writes).toEqual([]);
   });
 
   it('errors when .vscode/sftp.json is missing', async () => {

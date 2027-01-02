@@ -5,6 +5,7 @@ import { ProjectConfigManager } from '../storage/ProjectConfigManager';
 import { parseSftpJson, SftpJsonParseError } from '../importers/vscodeSftp/parser';
 import { ImportPrompts, mapEntries } from '../importers/vscodeSftp/mapper';
 import { formatImportReport, summariseImportReport } from '../importers/vscodeSftp/report';
+import { showConfigProblem } from '../ui/configProblem';
 
 /**
  * FileFerry: Import from vscode-sftp (sftp.json) — feature 35b. Thin glue
@@ -20,7 +21,7 @@ export interface ImportFromVscodeSftpDependencies {
   workspaceRoot: string | undefined;
   /** Returns the file's text, or null when it cannot be read. */
   readFile: (absolutePath: string) => Promise<string | null>;
-  configManager: Pick<ProjectConfigManager, 'getConfig' | 'saveConfig'>;
+  configManager: Pick<ProjectConfigManager, 'getConfig' | 'getConfigProblem' | 'saveConfig'>;
   credentialManager: Pick<CredentialManager, 'getAll' | 'save'>;
   output: Pick<vscode.OutputChannel, 'appendLine' | 'show'>;
   /** Defaults to VS Code input boxes; tests inject fakes. */
@@ -56,6 +57,10 @@ export async function importFromVscodeSftp(dependencies: ImportFromVscodeSftpDep
   if (!workspaceRoot) {
     vscode.window.showErrorMessage('FileFerry: Open a folder first. sftp.json lives in the workspace\'s .vscode folder.');
     return 'no-workspace';
+  }
+  // Before any prompt or keychain write: the import could not be saved.
+  if (await showConfigProblem(dependencies.configManager)) {
+    return 'invalid';
   }
   const sftpJsonPath = path.join(workspaceRoot, '.vscode', 'sftp.json');
   const text = await dependencies.readFile(sftpJsonPath);
