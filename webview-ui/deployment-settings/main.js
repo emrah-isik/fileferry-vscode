@@ -33,11 +33,23 @@ window.addEventListener('message', ({ data: msg }) => {
       state.credentials = msg.credentials || [];
       state.secretNames = msg.secretNames || [];
       if (!state.selectedServerName) {
+        state.selectedServerName = serverNameById(msg.selectedServerId);
+      }
+      if (!state.selectedServerName) {
         const names = Object.keys(state.config.servers);
         if (names.length > 0) state.selectedServerName = names[0];
       }
       render();
       break;
+
+    // Edit Server in the Servers view, while this panel is open.
+    case 'selectServer': {
+      const name = serverNameById(msg.id);
+      if (name && (name !== state.selectedServerName || state.editingNew)) {
+        navigateAwayFromMappings({ editingNew: false, selectedServerName: name });
+      }
+      break;
+    }
 
     case 'configUpdated':
       state.config = msg.config || { defaultServerId: '', servers: {} };
@@ -179,6 +191,11 @@ function setBrowseLoading(loading) {
   btn.disabled = loading;
   btn.classList.toggle('btn-loading', loading);
   btn.textContent = loading ? 'Browsing\u2026' : 'Browse\u2026';
+}
+
+function serverNameById(id) {
+  const entry = getServerEntries().find(([, server]) => server.id === id);
+  return entry ? entry[0] : null;
 }
 
 function getServerEntries() {

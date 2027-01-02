@@ -111,6 +111,20 @@ describe('DeploymentSettingsPanel message handling', () => {
     }));
   });
 
+  // Register AR-5: Edit Server always showed the first server.
+  it('opens on the requested server', async () => {
+    DeploymentSettingsPanel.createOrShow(mockContext, dependencies(), { selectServerId: 'srv-2' });
+    await messageHandler({ command: 'ready' });
+    expect(mockWebview.postMessage).toHaveBeenCalledWith(expect.objectContaining({ command: 'init', selectedServerId: 'srv-2' }));
+  });
+
+  it('switches an open panel to the requested server', () => {
+    DeploymentSettingsPanel.createOrShow(mockContext, dependencies());
+    DeploymentSettingsPanel.createOrShow(mockContext, dependencies(), { selectServerId: 'srv-2' });
+    expect(vscode.window.createWebviewPanel).toHaveBeenCalledTimes(1);
+    expect(mockWebview.postMessage).toHaveBeenCalledWith({ command: 'selectServer', id: 'srv-2' });
+  });
+
   // Register I-01: a save refused because of a broken fileferry.json.
   it('shows why a server was not saved, and does not say that it was', async () => {
     (mockConfigManager.saveConfig as jest.Mock).mockRejectedValueOnce(new Error('a syntax error. Nothing was saved.'));
