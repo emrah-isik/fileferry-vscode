@@ -1,4 +1,4 @@
-import type { OutputChannel, ViewColumn } from 'vscode';
+import type { HostOutputChannel } from '../deployment/hostInterfaces';
 
 const MASK = '••••';
 
@@ -10,12 +10,12 @@ const MASK = '••••';
 // nothing more. A hook that prints a secret we never handled prints it
 // verbatim — the docs say "FileFerry masks values it knows about", never
 // "output is safe".
-export class SecretMaskingOutputChannel implements OutputChannel {
+export class SecretMaskingOutputChannel implements HostOutputChannel {
   // Longest first, so an overlapping shorter value can't leave a partial leak
   // (masking "abc" inside "abcdef" would expose "def").
   private secretValues: string[] = [];
 
-  constructor(private readonly inner: OutputChannel) {}
+  constructor(private readonly inner: HostOutputChannel) {}
 
   get name(): string {
     return this.inner.name;
@@ -55,8 +55,8 @@ export class SecretMaskingOutputChannel implements OutputChannel {
     this.inner.clear();
   }
 
-  show(columnOrPreserveFocus?: ViewColumn | boolean, preserveFocus?: boolean): void {
-    this.inner.show(columnOrPreserveFocus as ViewColumn, preserveFocus);
+  show(columnOrPreserveFocus?: number | boolean, preserveFocus?: boolean): void {
+    this.inner.show(columnOrPreserveFocus, preserveFocus);
   }
 
   hide(): void {

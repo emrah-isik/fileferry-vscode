@@ -266,6 +266,7 @@ export async function uploadSelected(
         workspaceRoot,
         dryRun: !!config.dryRun,
         isTrusted: vscode.workspace.isTrusted,
+        shell: vscode.env.shell,
         output: localHooks.output,
         secrets: hookSecrets,
         localPreDeployHooksDone: localHooks.ranCount > 0,

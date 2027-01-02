@@ -1,4 +1,4 @@
-import type { CancellationToken, OutputChannel } from 'vscode';
+import type { CancellationSignal, HostOutputChannel } from '../deployment/hostInterfaces';
 import { TransferService, canExec } from '../transferService';
 import { ConnectTargetWithSecret } from '../connectTarget';
 import { ResolvedUploadItem } from '../path/PathResolver';
@@ -23,8 +23,9 @@ export interface UploadSummaryV2 {
 export interface HookExecutionContext {
   workspaceRoot: string;       // cwd for local commands
   dryRun: boolean;
-  isTrusted: boolean;          // vscode.workspace.isTrusted — hooks never run when false
-  output: OutputChannel;
+  isTrusted: boolean;          // workspace trust — hooks never run when false
+  shell: string | undefined;   // the user's own shell for local hooks; undefined = platform default
+  output: HostOutputChannel;
   runHooks?: boolean;          // default true
   // Resolves ${secret:NAME} in hook commands (a HookSecretManager). Optional:
   // without it, a hook that references a secret fails instead of running.
@@ -51,7 +52,7 @@ export class UploadOrchestratorV2 {
     target: ConnectTargetWithSecret,
     server: ServerWithHooks | null,
     deleteRemotePaths: string[] = [],
-    token?: CancellationToken,
+    token?: CancellationSignal,
     hookContext?: HookExecutionContext,
     // interactive:false = background trigger (upload-on-save / watch): the
     // connect never prompts and fails fast with InteractionRequiredError.
@@ -112,6 +113,7 @@ export class UploadOrchestratorV2 {
           remote: null,
           dryRun: activeHookContext.dryRun,
           isTrusted: activeHookContext.isTrusted,
+          shell: activeHookContext.shell,
           output: hookOutput!,
           secrets: activeHookContext.secrets,
           registerSecretValuesForMasking,
@@ -145,6 +147,7 @@ export class UploadOrchestratorV2 {
             remote,
             dryRun: activeHookContext.dryRun,
             isTrusted: activeHookContext.isTrusted,
+            shell: activeHookContext.shell,
             output: hookOutput!,
             secrets: activeHookContext.secrets,
             registerSecretValuesForMasking,
@@ -218,6 +221,7 @@ export class UploadOrchestratorV2 {
           remote,
           dryRun: activeHookContext.dryRun,
           isTrusted: activeHookContext.isTrusted,
+          shell: activeHookContext.shell,
           output: hookOutput!,
           secrets: activeHookContext.secrets,
           registerSecretValuesForMasking,

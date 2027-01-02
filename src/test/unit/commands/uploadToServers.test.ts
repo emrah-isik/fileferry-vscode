@@ -146,6 +146,13 @@ describe('uploadToServers command', () => {
     );
   });
 
+  it("runs hooks in the user's own shell, for every server", async () => {
+    (vscode.env as { shell?: string }).shell = '/usr/bin/zsh';
+    await uploadToServers(resource, undefined, dependencies());
+    (vscode.env as { shell?: string }).shell = undefined;
+    expect(mockUpload.mock.calls.map(call => call[5].shell)).toEqual(['/usr/bin/zsh', '/usr/bin/zsh']);
+  });
+
   it('skips only the FTP server whose link the user keeps (register B-03)', async () => {
     (mockConfigManager.getConfig as jest.Mock).mockResolvedValue({
       ...configFixture, servers: { Production: { ...prodServer, type: 'ftp' }, Staging: stagingServer },
