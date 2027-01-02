@@ -86,6 +86,15 @@ function isAuthFailure(error: unknown): boolean {
   return /authentication methods failed/i.test((error as Error)?.message ?? '');
 }
 
+/**
+ * True when the jump host itself answered that it will not open the forward
+ * (target port closed, forwarding not allowed). ssh2 then sets the numeric
+ * reason of the SSH protocol; a dead connection fails without one.
+ */
+function isRefusedByJumpHost(error: unknown): boolean {
+  return typeof (error as { reason?: unknown } | undefined)?.reason === 'number';
+}
+
 export class JumpHostPool {
   private readonly slots = new Map<string, PoolSlot>();
   private readonly evictListeners = new Set<(key: string) => void>();
@@ -304,7 +313,9 @@ export class JumpHostPool {
   ): Promise<ClientChannel> {
     // Q23/R8-10: a failed forwardOut (or an already-evicted hop) gets ONE
     // reconnect — which may legitimately re-prompt the bastion's MFA — then
-    // one retry of the forward.
+    // one retry of the forward. A refusal proves the jump host is alive:
+    // reconnecting would not help and would cut the other sessions that share
+    // the connection (register C-03).
     for (let attempt = 0; ; attempt++) {
       if (!slot.connection) {
         this.options.log(`re-authenticating to ${slot.key}`);
@@ -325,13 +336,16 @@ export class JumpHostPool {
           });
         });
       } catch (error: unknown) {
-        if (attempt >= 1) {
+        if (attempt >= 1 || isRefusedByJumpHost(error)) {
           throw error;
         }
         this.options.log(
           `forwardOut to ${destinationHost}:${destinationPort} via ${slot.key} failed (${(error as Error).message}) — reconnecting once`
         );
-        this.closeConnection(slot);
+        // Someone else may have reconnected while this forward was failing.
+        if (slot.connection === connection) {
+          this.closeConnection(slot);
+        }
       }
     }
   }

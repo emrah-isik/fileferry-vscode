@@ -10,7 +10,7 @@ class FakeSshClient extends EventEmitter {
   connectConfig: ConnectConfig | undefined;
   ended = false;
   forwardOutCalls: Array<{ sourceHost: string; sourcePort: number; destinationHost: string; destinationPort: number }> = [];
-  forwardOutBehaviour: 'succeed' | 'fail' = 'succeed';
+  forwardOutBehaviour: 'succeed' | 'fail' | 'refused' = 'succeed';
 
   connect(config: ConnectConfig): this {
     this.connectConfig = config;
@@ -34,6 +34,11 @@ class FakeSshClient extends EventEmitter {
     this.forwardOutCalls.push({ sourceHost, sourcePort, destinationHost, destinationPort });
     if (this.forwardOutBehaviour === 'fail') {
       callback(new Error('Channel open failure'), undefined as unknown as ClientChannel);
+      return;
+    }
+    if (this.forwardOutBehaviour === 'refused') {
+      // What ssh2 reports when the jump host answers that it cannot open the forward.
+      callback(Object.assign(new Error('(SSH) Channel open failure: Connection refused'), { reason: 2 }), undefined as unknown as ClientChannel);
       return;
     }
     callback(undefined, { fake: 'channel', from: this } as unknown as ClientChannel);
@@ -273,6 +278,35 @@ describe('JumpHostPool', () => {
     await expect(handle.forwardOut('127.0.0.1', 0, 'target.internal', 22)).rejects.toThrow(/Channel open failure/);
     expect(clients).toHaveLength(2);
     handle.release();
+  });
+
+  // Register C-03: the jump host answered, so it is alive. Reconnecting cut
+  // every other session running through it.
+  it('a forward the jump host refuses leaves the shared connection alone', async () => {
+    await pool.acquire(request()); // another session on the same jump host
+    const handle = await pool.acquire(request());
+    clients[0].forwardOutBehaviour = 'refused';
+
+    await expect(handle.forwardOut('127.0.0.1', 0, 'target.internal', 22)).rejects.toThrow(/Connection refused/);
+
+    expect(clients[0].ended).toBe(false);
+    expect(clients).toHaveLength(1);
+  });
+
+  it('a slow failure does not close the connection that already replaced the failed one', async () => {
+    const handle = await pool.acquire(request());
+    let failForward: () => void = () => undefined;
+    clients[0].forwardOut = (_sourceHost, _sourcePort, _host, _port, callback) => {
+      failForward = () => callback(new Error('No response from server'), undefined as unknown as ClientChannel);
+    };
+    const slow = handle.forwardOut('127.0.0.1', 0, 'target.internal', 22);
+    clients[0].emit('close');
+    await handle.forwardOut('127.0.0.1', 0, 'other.internal', 22);
+    failForward();
+    await slow;
+
+    expect(clients).toHaveLength(2);
+    expect(clients[1].ended).toBe(false);
   });
 
   it('forwardOut on an evicted hop reconnects transparently', async () => {
