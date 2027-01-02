@@ -9,7 +9,7 @@ import { guardMutations, mutationGuardRegistry } from './deployment/mutationGuar
  * the mutation guard (feature 45, M2), whoever asks for it.
  */
 export function createTransferService(type: ServerType): TransferService {
-  return guardMutations(newTransferService(type), mutationGuardRegistry.check);
+  return guardMutations(newTransferService(type), mutationGuardRegistry.check, mutationGuardRegistry.checkConnection);
 }
 
 function newTransferService(type: ServerType): TransferService {

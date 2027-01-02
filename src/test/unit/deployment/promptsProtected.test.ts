@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { uploadSelected } from '../../../commands/uploadSelected';
+import { autoUploadFile } from '../../../services/autoUpload';
 import { deleteRemoteItem } from '../../../commands/deleteRemoteItem';
 import { renameRemoteItem } from '../../../commands/renameRemoteItem';
 import { moveRemoteItem } from '../../../commands/moveRemoteItem';
@@ -59,8 +60,8 @@ describe('questions per action, protection on', () => {
       harness.local('a.php');
       harness.server.add('/www/a.php', 'x', Date.now() + 60_000, 'l');
       await harness.upload('a.php');
-      expectAsked([DEPLOY], ['upload /www/a.php']);
-      expect(harness.modals[0]).toContain('(1 newer on the server, 1 behind a link, 1 on an excluded path)');
+      expectAsked(['modal: Connect', DEPLOY], ['upload /www/a.php']);
+      expect(harness.modals[1]).toContain('(1 newer on the server, 1 behind a link, 1 on an excluded path)');
     });
 
     it('names a deletion and the hooks', async () => {
@@ -470,6 +471,66 @@ describe('questions per action, protection on', () => {
       harness.server.add('/www/a.php', 'someone else', 5);
       await editor.save('two');
       expect(harness.asked).toEqual([SAVE, 'modal: Overwrite']);
+    });
+  });
+
+  describe('plain FTP (register R2-7)', () => {
+    const CONNECT = 'modal: Connect';
+    const save = async (): Promise<string> => {
+      const { configManager, credentialManager, workspace } = harness;
+      return (await autoUploadFile(
+        harness.local('a.php'), workspace, (await configManager.getConfig())!, { credentialManager, configManager }, 'save', { applyGitIgnore: false }
+      )).status;
+    };
+
+    it('asks before the first login without encryption, and not again', async () => {
+      harness.configure({ type: 'ftps' });
+      harness.local('a.php');
+      await harness.upload('a.php');
+      expect(harness.asked).toEqual([DEPLOY]);
+      harness.configure({ type: 'ftp' });
+      await harness.upload('a.php');
+      await harness.upload('a.php');
+      expect(harness.asked).toEqual([DEPLOY, CONNECT, DEPLOY, DEPLOY]);
+      expect(harness.modals[1]).toContain('somebody changed its settings');
+    });
+
+    it('sends nothing when refused', async () => {
+      harness.configure({ type: 'ftp' });
+      harness.local('a.php');
+      harness.modalAnswer = buttons => buttons[0];
+      await harness.upload('a.php');
+      expect([harness.asked, harness.server.connects]).toEqual([['modal: Do Not Connect'], 0]);
+      expect(harness.messages[0]).toContain('FTP without encryption was not approved');
+    });
+
+    it('asks again for another login or server', async () => {
+      harness.configure({ type: 'ftp' });
+      harness.local('a.php');
+      await harness.upload('a.php');
+      harness.credential = { ...harness.credential, username: 'root' };
+      await harness.upload('a.php');
+      expect(harness.asked).toEqual([CONNECT, DEPLOY, CONNECT, DEPLOY]);
+    });
+
+    it('two servers with the same login share one question', async () => {
+      harness.configure({ type: 'ftp' });
+      harness.local('a.php');
+      await uploadToServers({ resourceUri: vscode.Uri.file(path.join(harness.workspace, 'a.php')) }, undefined, harness.dependencies());
+      expect(harness.asked).toEqual(['pick several', CONNECT, DEPLOY]);
+    });
+
+    it('a background upload never asks: it waits until someone connected by hand', async () => {
+      harness.configure({ type: 'ftp' });
+      await expect(save()).resolves.toBe('verification-required');
+      expect([harness.asked, harness.server.connects]).toEqual([[], 0]);
+    });
+
+    it('is not asked with protection off', async () => {
+      await harness.setting.turnOff();
+      harness.configure({ type: 'ftp' });
+      await expect(save()).resolves.toBe('uploaded');
+      expect(harness.asked).toEqual([]);
     });
   });
 
