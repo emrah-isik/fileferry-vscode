@@ -150,6 +150,21 @@ export class ProjectConfigManager {
     return config ? Object.keys(config.servers) : [];
   }
 
+  /** Upload on save and watch off, for the project and for its default server. */
+  async turnOffAutomaticUpload(): Promise<void> {
+    const config = (await this.getConfig()) ?? this.emptyConfig();
+    config.uploadOnSave = false;
+    for (const server of Object.values(config.servers)) {
+      if (server.id === config.defaultServerId) {
+        delete server.uploadOnSave;
+      }
+    }
+    if (config.watch) {
+      config.watch.enabled = false;
+    }
+    await this.saveConfig(config);
+  }
+
   async toggleUploadOnSave(): Promise<boolean> {
     const config = (await this.getConfig()) ?? this.emptyConfig();
     config.uploadOnSave = !config.uploadOnSave;

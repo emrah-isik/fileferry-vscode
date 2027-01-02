@@ -2,10 +2,17 @@ import * as vscode from 'vscode';
 import { randomBytes } from 'crypto';
 import { showConfigProblem } from '../configProblem';
 import { ProjectConfigManager } from '../../storage/ProjectConfigManager';
+import type { FollowPanelChange } from '../../commands/automaticUploads';
 
 interface Dependencies {
   configManager: ProjectConfigManager;
+  /** Agent Protection: the automatic-upload consent moves along with a change made here. */
+  followPanelChange?: FollowPanelChange;
 }
+
+// Messages that only a click in this panel can send and that may change what
+// uploads automatically. None of them waits for anything else.
+const CHANGES_AUTOMATIC_UPLOAD: ReadonlySet<string> = new Set(['toggleUploadOnSave', 'toggleWatch', 'setWatchPatterns']);
 
 export class ProjectSettingsPanel {
   private static currentPanel: ProjectSettingsPanel | undefined;
@@ -56,7 +63,8 @@ export class ProjectSettingsPanel {
 
   private async handleMessage(msg: { command: string; value?: unknown }): Promise<void> {
     try {
-      await this.dispatchMessage(msg);
+      const follow = CHANGES_AUTOMATIC_UPLOAD.has(msg.command) ? this.dependencies.followPanelChange : undefined;
+      await (follow ? follow(() => this.dispatchMessage(msg)) : this.dispatchMessage(msg));
     } catch (error: unknown) {
       // A refused save must not pass in silence, nor stay shown as if saved.
       vscode.window.showErrorMessage(`FileFerry: ${error instanceof Error ? error.message : String(error)}`);

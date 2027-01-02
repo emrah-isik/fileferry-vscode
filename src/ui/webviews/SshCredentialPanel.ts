@@ -15,9 +15,13 @@ import { HopConnectError } from '../../ssh/connectErrors';
 // fires onDidChange on every save/delete; subscribers wire up in extension.ts.
 // The panel is one such subscriber (35b): a save from outside it (the
 // vscode-sftp import) refreshes its list; its own saves post credentialSaved.
+import type { FollowPanelChange } from '../../commands/automaticUploads';
+
 interface Deps {
   credentialManager: CredentialManager;
   configManager: ProjectConfigManager;
+  /** Agent Protection: the automatic-upload consent moves along with a change made here. */
+  followPanelChange?: FollowPanelChange;
 }
 
 // Messages posted from the webview. `command` selects the handler; the other
@@ -112,7 +116,8 @@ export class SshCredentialPanel {
   private async handleMessage(msg: SshCredentialMessage): Promise<void> {
     this.handlingOwnMessage = true;
     try {
-      await this.dispatchMessage(msg);
+      const follow = msg.command === 'saveCredential' ? this.deps.followPanelChange : undefined;
+      await (follow ? follow(() => this.dispatchMessage(msg)) : this.dispatchMessage(msg));
     } finally {
       this.handlingOwnMessage = false;
     }

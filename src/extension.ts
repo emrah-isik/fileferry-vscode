@@ -73,6 +73,8 @@ import { SharedClaims } from './deployment/sharedClaims';
 import { vscodeProtectionStorage } from './storage/vscodeProtectionStorage';
 import { vscodeApprovalDialog } from './ui/vscodeApprovalDialog';
 import { ProtectedDeployments } from './commands/protectedDeployments';
+import { AutomaticUploads, FollowPanelChange } from './commands/automaticUploads';
+import { AutomaticUploadConsents } from './deployment/automaticUpload';
 
 let output: vscode.OutputChannel;
 
@@ -192,26 +194,6 @@ export function activate(context: vscode.ExtensionContext): void {
   const statusBar = new StatusBarItem(context, configManager);
   context.subscriptions.push(statusBar);
 
-  const uploadOnSave = new UploadOnSaveService({ credentialManager, configManager });
-  context.subscriptions.push(uploadOnSave.register());
-
-  const fileWatcher = new FileWatcherService({ credentialManager, configManager, output });
-  context.subscriptions.push(fileWatcher.register());
-
-  // Thin void adapter over CredentialManager.onDidChange for UI refreshes
-  // (Servers view, Deployment Settings' credential dropdown). Kept separate
-  // from the manager's typed event on purpose (18a-2b decision): consumers
-  // here only need "something changed", and the manager event is the single
-  // source — SshCredentialPanel no longer reports changes itself.
-  const credentialsChangedEmitter = new vscode.EventEmitter<void>();
-  context.subscriptions.push(credentialsChangedEmitter);
-  context.subscriptions.push(credentialManager.onDidChange((event) => {
-    // Order matters: evict the stale pooled hop BEFORE the UI refresh events
-    // trigger renders that might re-acquire it (H3/Q14).
-    jumpHostPool.evictBySourceId(event.id);
-    credentialsChangedEmitter.fire();
-  }));
-
   // Agent Protection (feature 45, M2). The guard stands behind every
   // connection; with protection off it lets everything through.
   const workspaceFolder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
@@ -230,6 +212,33 @@ export function activate(context: vscode.ExtensionContext): void {
     ),
     claims: new SharedClaims(workspaceFolder!),
   });
+  const automaticUploads = protectionSetting && protection && new AutomaticUploads({
+    configManager, consents: new AutomaticUploadConsents(protectionSetting), dialog: vscodeApprovalDialog,
+    readServer: serverId => protection.readServer(serverId),
+    turnOff: () => configManager.turnOffAutomaticUpload(),
+  });
+  const followPanelChange = automaticUploads?.followPanelChange;
+  const followCommandChange: FollowPanelChange = automaticUploads?.followCommandChange ?? (change => change());
+
+  const uploadOnSave = new UploadOnSaveService({ credentialManager, configManager, automaticUploads });
+  context.subscriptions.push(uploadOnSave.register());
+
+  const fileWatcher = new FileWatcherService({ credentialManager, configManager, output, automaticUploads });
+  context.subscriptions.push(fileWatcher.register());
+
+  // Thin void adapter over CredentialManager.onDidChange for UI refreshes
+  // (Servers view, Deployment Settings' credential dropdown). Kept separate
+  // from the manager's typed event on purpose (18a-2b decision): consumers
+  // here only need "something changed", and the manager event is the single
+  // source — SshCredentialPanel no longer reports changes itself.
+  const credentialsChangedEmitter = new vscode.EventEmitter<void>();
+  context.subscriptions.push(credentialsChangedEmitter);
+  context.subscriptions.push(credentialManager.onDidChange((event) => {
+    // Order matters: evict the stale pooled hop BEFORE the UI refresh events
+    // trigger renders that might re-acquire it (H3/Q14).
+    jumpHostPool.evictBySourceId(event.id);
+    credentialsChangedEmitter.fire();
+  }));
 
   context.subscriptions.push(
     vscode.commands.registerCommand(
@@ -289,6 +298,7 @@ export function activate(context: vscode.ExtensionContext): void {
           configManager,
           credentialsChanged: credentialsChangedEmitter.event,
           hookSecretManager: makeHookSecretManager(context),
+          followPanelChange,
         })
       )
     ),
@@ -301,7 +311,7 @@ export function activate(context: vscode.ExtensionContext): void {
       withErrorHandling('openCredentials', async (credentialId?: unknown) =>
         SshCredentialPanel.createOrShow(
           context,
-          { credentialManager, configManager },
+          { credentialManager, configManager, followPanelChange },
           typeof credentialId === 'string' && credentialId ? { selectCredentialId: credentialId } : undefined
         )
       )
@@ -326,7 +336,7 @@ export function activate(context: vscode.ExtensionContext): void {
           placeHolder: 'Select default deployment server for this project',
         });
         if (picked) {
-          await configManager.setDefaultServer(picked.id);
+          await followCommandChange(() => configManager.setDefaultServer(picked.id));
           statusBar.refresh();
           vscode.window.showInformationMessage(
             `FileFerry: Default server set to "${picked.label}"`
@@ -355,7 +365,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand(
       'fileferry.toggleUploadOnSave',
       withErrorHandling('toggleUploadOnSave', async () => {
-        const newValue = await configManager.toggleUploadOnSave();
+        const newValue = await followCommandChange(() => configManager.toggleUploadOnSave());
         statusBar.refresh();
         // The default server may override the project toggle (35a) — say so
         // instead of claiming a change that has no effect on it.
@@ -385,7 +395,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand(
       'fileferry.openProjectSettings',
       withErrorHandling('openProjectSettings', async () =>
-        ProjectSettingsPanel.createOrShow(context, { configManager })
+        ProjectSettingsPanel.createOrShow(context, { configManager, followPanelChange })
       )
     ),
 
@@ -550,7 +560,10 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand(
       'fileferry.servers.setDefault',
       withErrorHandling('setDefault', makeSetDefaultServerHandler({
-        configManager,
+        configManager: {
+          getServerById: id => configManager.getServerById(id),
+          setDefaultServer: id => followCommandChange(() => configManager.setDefaultServer(id)),
+        },
         onDefaultChanged: () => {
           statusBar.refresh();
           serversProvider.refresh();
@@ -577,6 +590,7 @@ export function activate(context: vscode.ExtensionContext): void {
           configManager,
           credentialsChanged: credentialsChangedEmitter.event,
           hookSecretManager: makeHookSecretManager(context),
+          followPanelChange,
         }, { selectServerId: item?.serverId })
       )
     ),

@@ -3,12 +3,14 @@ import * as path from 'path';
 import { CredentialManager } from '../storage/CredentialManager';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
 import { autoUploadFile } from './autoUpload';
+import type { AutomaticUploads } from '../commands/automaticUploads';
 import { showVerificationRequiredWarning } from '../ui/verificationRequiredWarning';
 import { resolveUploadOnSave } from './uploadOnSaveResolution';
 
 interface Dependencies {
   credentialManager: CredentialManager;
   configManager: ProjectConfigManager;
+  automaticUploads?: AutomaticUploads;
 }
 
 export class UploadOnSaveService {
