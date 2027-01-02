@@ -205,7 +205,7 @@ FileFerry detects whether each file was modified or deleted. Modified files are 
 
 Right-click any file or folder in the Explorer tree and choose **FileFerry: Upload**. This works for any file, not just git-changed ones.
 
-When you select a folder, FileFerry recursively uploads all files inside it, respecting your excluded paths.
+When you select a folder, FileFerry recursively uploads all files inside it, except those that match your [excluded paths](#path-mappings-and-exclusions). The confirmation says how many files are skipped and the FileFerry output names them.
 
 ### From the Editor
 
@@ -601,7 +601,7 @@ node_modules, *.log, .env, .git, vendor
 
 ### Ignore Patterns
 
-Similar to `.gitignore`, these patterns prevent matching files from being deployed. If you upload a single file that matches one, a Quick Pick asks whether to upload it anyway (Enter uploads, Escape cancels). Upload to Servers reports the server as skipped instead, and Sync skips excluded files silently.
+Similar to `.gitignore`, these patterns prevent matching files from being deployed. If you upload a single file that matches one, a Quick Pick asks whether to upload it anyway (Enter uploads, Escape cancels). When you upload a folder or several files, the excluded ones are skipped and the rest is uploaded; the confirmation says how many. Upload to Servers skips them per server and names them in the FileFerry output, and Sync skips excluded files silently.
 
 ---
 

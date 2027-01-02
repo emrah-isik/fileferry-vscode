@@ -50,7 +50,15 @@ export class UploadConfirmation {
       vscode.window.showWarningMessage(message, { modal: true }, ...items)
   ) {}
 
-  async confirm(serverId: string, fileCount: number, serverName?: string, hooks?: ServerHooks): Promise<boolean> {
+  // excludedCount: files of the selection that match an excluded path and stay
+  // behind; the title says so.
+  async confirm(
+    serverId: string,
+    fileCount: number,
+    serverName?: string,
+    hooks?: ServerHooks,
+    excludedCount = 0
+  ): Promise<boolean> {
     const hookLines = describeHooks(hooks);
     const hasHooks = hookLines.length > 0;
     const key = `${SUPPRESS_KEY_PREFIX}${serverId}`;
@@ -66,7 +74,7 @@ export class UploadConfirmation {
 
     const label = fileCount === 1 ? '1 file' : `${fileCount} files`;
     const displayName = serverName ?? serverId;
-    const title = `Upload ${label} to "${displayName}"?`;
+    const title = `Upload ${label} to "${displayName}"?${excludedNote(excludedCount)}`;
 
     if (hasHooks) {
       this.logHooks(hookLines);
@@ -102,7 +110,8 @@ export class UploadConfirmation {
     serverName: string,
     uploadCount: number,
     deleteCount: number,
-    hooks?: ServerHooks
+    hooks?: ServerHooks,
+    excludedCount = 0
   ): Promise<boolean> {
     const parts: string[] = [];
     if (uploadCount > 0) {
@@ -111,7 +120,7 @@ export class UploadConfirmation {
     if (deleteCount > 0) {
       parts.push(`delete ${deleteCount} ${deleteCount === 1 ? 'file' : 'files'}`);
     }
-    const title = `Deploy to "${serverName}": ${parts.join(' and ')}?`;
+    const title = `Deploy to "${serverName}": ${parts.join(' and ')}?${excludedNote(excludedCount)}`;
     const hookLines = describeHooks(hooks);
     if (hookLines.length > 0) {
       this.logHooks(hookLines);
@@ -263,4 +272,11 @@ function describeHooks(hooks?: ServerHooks): string[] {
 
 function hookCountLabel(count: number): string {
   return `${count} hook${count === 1 ? '' : 's'}`;
+}
+
+function excludedNote(excludedCount: number): string {
+  if (excludedCount === 0) {
+    return '';
+  }
+  return excludedCount === 1 ? ' 1 excluded file is skipped.' : ` ${excludedCount} excluded files are skipped.`;
 }

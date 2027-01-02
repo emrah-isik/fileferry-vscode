@@ -83,11 +83,21 @@ export async function uploadSelected(
   let uploadItems: ResolvedUploadItem[];
   let deleteRemotePaths: string[];
   const confirmation = new UploadConfirmation(dependencies.context.globalState, dependencies.output);
+  let excludedPaths: string[] = [];
   try {
-    uploadItems = pathResolver.resolveAll(toUpload, workspaceRoot, serverConfig);
-    deleteRemotePaths = toDelete.length > 0
-      ? pathResolver.resolveAll(toDelete, workspaceRoot, serverConfig).map(item => item.remotePath)
-      : [];
+    if (toUpload.length + toDelete.length > 1) {
+      const uploads = pathResolver.resolveDeployable(toUpload, workspaceRoot, serverConfig);
+      const deletions = pathResolver.resolveDeployable(toDelete, workspaceRoot, serverConfig);
+      uploadItems = uploads.items;
+      deleteRemotePaths = deletions.items.map(item => item.remotePath);
+      excludedPaths = [...uploads.excludedPaths, ...deletions.excludedPaths];
+    } else {
+      // A single file is a deliberate choice: an excluded one is asked about below.
+      uploadItems = pathResolver.resolveAll(toUpload, workspaceRoot, serverConfig);
+      deleteRemotePaths = toDelete.length > 0
+        ? pathResolver.resolveAll(toDelete, workspaceRoot, serverConfig).map(item => item.remotePath)
+        : [];
+    }
   } catch (err: unknown) {
     const message = (err as Error).message;
     // Offer force-upload when a file is excluded by ignore patterns
@@ -104,6 +114,19 @@ export async function uploadSelected(
       }
     } else {
       vscode.window.showErrorMessage(`FileFerry: ${message}`);
+      return;
+    }
+  }
+
+  if (excludedPaths.length > 0) {
+    dependencies.output.appendLine(`FileFerry: skipped ${excludedPaths.length} file(s) that match an excluded path:`);
+    for (const excludedPath of excludedPaths) {
+      dependencies.output.appendLine(`  - ${excludedPath}`);
+    }
+    if (uploadItems.length === 0 && deleteRemotePaths.length === 0) {
+      vscode.window.showWarningMessage(
+        `FileFerry: Nothing to upload. All ${excludedPaths.length} selected files match an excluded path.`
+      );
       return;
     }
   }
@@ -153,9 +176,9 @@ export async function uploadSelected(
   // Confirmation pick
   let confirmed: boolean;
   if (deleteRemotePaths.length > 0) {
-    confirmed = await confirmation.confirmWithDeletions(serverName, uploadItems.length, deleteRemotePaths.length, server.hooks);
+    confirmed = await confirmation.confirmWithDeletions(serverName, uploadItems.length, deleteRemotePaths.length, server.hooks, excludedPaths.length);
   } else {
-    confirmed = await confirmation.confirm(server.id, uploadItems.length, serverName, server.hooks);
+    confirmed = await confirmation.confirm(server.id, uploadItems.length, serverName, server.hooks, excludedPaths.length);
   }
   if (!confirmed) {
     return;
@@ -246,8 +269,9 @@ export async function uploadSelected(
         const skippedSuffix = options?.onlyNewer && skippedNewer.length > 0
           ? ` ${skippedNewer.length} skipped (already up to date).`
           : '';
+        const excludedSuffix = excludedPaths.length > 0 ? ` ${excludedPaths.length} excluded file(s) skipped.` : '';
         vscode.window.showInformationMessage(
-          `FileFerry: ${parts.join(', ')} successfully.${skippedSuffix}`,
+          `FileFerry: ${parts.join(', ')} successfully.${skippedSuffix}${excludedSuffix}`,
           'Show History'
         ).then(choice => { if (choice === 'Show History') { vscode.commands.executeCommand('fileferry.showUploadHistory'); } });
       } else {

@@ -121,12 +121,30 @@ export async function uploadToServers(
     };
 
     try {
-      const uploadItems = pathResolver.resolveAll(toUpload, workspaceRoot, serverConfig);
-      const deleteRemotePaths = toDelete.length > 0
-        ? pathResolver.resolveAll(toDelete, workspaceRoot, serverConfig).map(item => item.remotePath)
-        : [];
+      const uploads = pathResolver.resolveDeployable(toUpload, workspaceRoot, serverConfig);
+      const deletions = pathResolver.resolveDeployable(toDelete, workspaceRoot, serverConfig);
+      const excludedPaths = [...uploads.excludedPaths, ...deletions.excludedPaths];
+      if (excludedPaths.length > 0) {
+        dependencies.output.appendLine(
+          `FileFerry: ${serverName}: skipped ${excludedPaths.length} file(s) that match an excluded path:`
+        );
+        for (const excludedPath of excludedPaths) {
+          dependencies.output.appendLine(`  - ${excludedPath}`);
+        }
+        if (uploads.items.length === 0 && deletions.items.length === 0) {
+          vscode.window.showErrorMessage(
+            `FileFerry: ${serverName}: nothing to upload, the selection matches an excluded path.`
+          );
+          continue;
+        }
+      }
 
-      plans.push({ serverName, server, uploadItems, deleteRemotePaths });
+      plans.push({
+        serverName,
+        server,
+        uploadItems: uploads.items,
+        deleteRemotePaths: deletions.items.map(item => item.remotePath),
+      });
     } catch (err: unknown) {
       const message = (err as Error).message;
       vscode.window.showErrorMessage(`FileFerry: ${serverName}: ${message}`);
