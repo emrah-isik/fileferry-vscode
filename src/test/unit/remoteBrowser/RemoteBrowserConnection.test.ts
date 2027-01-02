@@ -326,9 +326,40 @@ describe('RemoteBrowserConnection', () => {
   });
 
   describe('idle timeout', () => {
+    // Register C-14: the timer used to run on during a long transfer and
+    // closed the session under it.
+    it('does not run while an operation is running, and starts again after it', async () => {
+      let finishUpload: () => void = () => undefined;
+      mockSftp.connect.mockImplementation(async () => { mockSftp.connected = true; });
+      mockSftp.uploadFile.mockImplementation(() => new Promise<void>(resolve => { finishUpload = resolve; }));
+      const upload = connection.uploadFile('/local/big.iso', '/var/www/big.iso');
+      await jest.advanceTimersByTimeAsync(60 * 60 * 1000);
+      expect(mockSftp.disconnect).not.toHaveBeenCalled();
+
+      finishUpload();
+      await upload;
+      await jest.advanceTimersByTimeAsync(5 * 60 * 1000 - 1);
+      expect(mockSftp.disconnect).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      expect(mockSftp.disconnect).toHaveBeenCalledTimes(1);
+    });
+
+    it('stays off when a short operation ends while a longer one still runs', async () => {
+      let finishUpload: () => void = () => undefined;
+      mockSftp.connect.mockImplementation(async () => { mockSftp.connected = true; });
+      mockSftp.uploadFile.mockImplementation(() => new Promise<void>(resolve => { finishUpload = resolve; }));
+      mockSftp.stat.mockResolvedValue(null);
+      const upload = connection.uploadFile('/local/big.iso', '/var/www/big.iso');
+      await connection.statRemote('/var/www/a');
+      await jest.advanceTimersByTimeAsync(60 * 60 * 1000);
+      expect(mockSftp.disconnect).not.toHaveBeenCalled();
+      finishUpload();
+      await upload;
+    });
+
     it('disconnects after 5 minutes of inactivity', async () => {
+      mockSftp.connect.mockImplementation(async () => { mockSftp.connected = true; });
       await connection.listDirectory('/var/log');
-      mockSftp.connected = true;
       mockSftp.disconnect.mockClear();
 
       jest.advanceTimersByTime(5 * 60 * 1000);

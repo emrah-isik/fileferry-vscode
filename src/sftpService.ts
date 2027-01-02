@@ -8,6 +8,7 @@ import { UploadPair, UploadResult } from './types';
 import type { ConnectTarget } from './connectTarget';
 import { resolveAgentSocket } from './ssh/agentResolver';
 import { getRawClient } from './ssh/rawClient';
+import { settleOnEnd } from './ssh/settleOnEnd';
 import {
   connectProviderRegistry,
   createKeyboardInteractiveListener,
@@ -203,7 +204,7 @@ export class SftpService implements TransferService, RemoteCommandRunner {
     }
     this.chain = chain;
 
-    const client = new SftpClient();
+    const client = settleOnEnd(new SftpClient());
     this.client = client;
 
     const configuredProvider = interactiveAllowed
@@ -384,6 +385,10 @@ export class SftpService implements TransferService, RemoteCommandRunner {
       throw new Error('Not connected. Call connect() before uploading.');
     }
 
+    // One client for the whole upload: a disconnect() in between clears the
+    // field, and the remaining steps must fail on the closed session.
+    const client = this.client;
+
     // Always name the mode (register R2-8): ssh2's write stream sets its mode
     // with an explicit chmod and defaults to 0o666, which the server's umask
     // does not narrow, so an upload without one ends world-writable.
@@ -398,19 +403,19 @@ export class SftpService implements TransferService, RemoteCommandRunner {
     const sizeBefore = await localFileSize(localPath);
 
     try {
-      await this.client.put(localPath, tempPath, putOptions);
+      await client.put(localPath, tempPath, putOptions);
     } catch (err: unknown) {
       const error = err as { code?: string | number; message?: string };
       // Remote directory doesn't exist — create it recursively and retry
       if (error.code === 'ERR_BAD_PATH' || error.message?.includes('No such file')) {
         const remoteDir = path.posix.dirname(remotePath);
-        await this.client.mkdir(remoteDir, true);
-        await this.client.put(localPath, tempPath, putOptions);
+        await client.mkdir(remoteDir, true);
+        await client.put(localPath, tempPath, putOptions);
       } else if (isPermissionDenied(error)) {
         // Target file is writable but the directory isn't (common on shared
         // hosting), so creating the sidecar temp file fails. Fall back to a
         // direct overwrite — non-atomic, but lets the upload succeed.
-        await this.client.put(localPath, remotePath, putOptions);
+        await client.put(localPath, remotePath, putOptions);
         await this.assertStoredCompletely(localPath, sizeBefore, remotePath);
         return;
       } else {
@@ -423,14 +428,14 @@ export class SftpService implements TransferService, RemoteCommandRunner {
       // posixRename uses OpenSSH's POSIX rename extension — atomic overwrite.
       // Falls back to regular rename (works when the target doesn't exist yet).
       try {
-        await this.client.posixRename(tempPath, remotePath);
+        await client.posixRename(tempPath, remotePath);
       } catch {
-        await this.client.rename(tempPath, remotePath);
+        await client.rename(tempPath, remotePath);
       }
     } catch (err: unknown) {
       // Clean up the orphaned temp file
       try {
-        await this.client.delete(tempPath);
+        await client.delete(tempPath);
       } catch {
         // Best effort — ignore cleanup failure
       }
@@ -611,10 +616,11 @@ export class SftpService implements TransferService, RemoteCommandRunner {
     }
     // posixRename uses OpenSSH's POSIX rename extension — atomic overwrite.
     // Falls back to regular rename (works when the target doesn't exist yet).
+    const client = this.client;
     try {
-      await this.client.posixRename(oldPath, newPath);
+      await client.posixRename(oldPath, newPath);
     } catch {
-      await this.client.rename(oldPath, newPath);
+      await client.rename(oldPath, newPath);
     }
   }
 
