@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import type { FileEntry, TransferService } from '../../transferService';
+import type { FileEntry, RemoteTarget, TransferService } from '../../transferService';
 
 interface RemoteNode {
   type: 'd' | '-' | 'l';
@@ -56,6 +56,12 @@ export class InMemoryServer {
         const node = nodes.get(remotePath);
         return node ? { mtime: new Date(node.modifyTime) } : null;
       },
+      inspectTargets: async remotePaths => new Map(remotePaths.map((remotePath): [string, RemoteTarget] => {
+        const node = nodes.get(remotePath);
+        return [remotePath, node === undefined ? { kind: 'missing' } : node.type === 'd' ? { kind: 'folder' } : {
+          kind: 'file', size: node.contents.length, modifyTimeMs: node.modifyTime, isLink: node.type === 'l',
+        }];
+      })),
       mkdir: async remotePath => {
         this.add(remotePath, '', Date.now(), 'd');
         change(`mkdir ${remotePath}`);

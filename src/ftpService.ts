@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { atomicUploadTempPath } from './atomicUploadTempPath';
 import { Writable } from 'stream';
-import { TransferService, FileEntry } from './transferService';
+import { TransferService, RemoteTarget, FileEntry } from './transferService';
 import type { ConnectTarget } from './connectTarget';
 import { connectProviderRegistry } from './ssh/connectProviders';
 
@@ -242,6 +242,49 @@ export class FtpService implements TransferService {
     } catch {
       return null;
     }
+  }
+
+  async inspectTargets(remotePaths: string[]): Promise<Map<string, RemoteTarget>> {
+    if (!this.client) {
+      throw new Error('Not connected. Call connect() before inspecting files.');
+    }
+    // One listing per folder. Null stands for a folder that does not exist.
+    const listings = new Map<string, FileEntry[] | null>();
+    const listing = async (directory: string): Promise<FileEntry[] | null> => {
+      const known = listings.get(directory);
+      if (known !== undefined) {
+        return known;
+      }
+      let entries: FileEntry[] | null;
+      try {
+        entries = await this.listDirectoryDetailed(directory);
+      } catch (error: unknown) {
+        // FTP answers the same for "not there" and "not allowed". Only the
+        // parent's listing can tell them apart.
+        if (directory === '/' || (await entryAt(directory)) !== undefined) {
+          throw error;
+        }
+        entries = null;
+      }
+      listings.set(directory, entries);
+      return entries;
+    };
+    const entryAt = async (remotePath: string): Promise<FileEntry | undefined> =>
+      (await listing(path.posix.dirname(remotePath)))?.find(entry => entry.name === path.posix.basename(remotePath));
+
+    const targets = new Map<string, RemoteTarget>();
+    for (const remotePath of remotePaths) {
+      const entry = await entryAt(remotePath);
+      if (entry === undefined) {
+        targets.set(remotePath, { kind: 'missing' });
+      } else if (entry.type === 'd') {
+        targets.set(remotePath, { kind: 'folder' });
+      } else {
+        const modifyTimeMs = entry.modifyTime || ((await this.stat(remotePath))?.mtime.getTime() ?? 0);
+        targets.set(remotePath, { kind: 'file', size: entry.size, modifyTimeMs, isLink: entry.type === 'l' });
+      }
+    }
+    return targets;
   }
 
   async mkdir(remotePath: string, _recursive?: boolean): Promise<void> {

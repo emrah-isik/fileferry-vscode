@@ -58,4 +58,12 @@ describeIfFixtureUp('SSH fixture', HOST, PORT, SSH_FIXTURE_START_HINT)('upload o
     await expect(service.uploadFile(localPath, `${remoteBase}/site/folder`)).rejects.toThrow('link to a folder');
     await expect(run('readlink site/folder')).resolves.toBe('../shared');
   });
+
+  it('describes links for the deployment plan', async () => {
+    const at = (name: string) => `${remoteBase}/site/${name}`;
+    const targets = await service.inspectTargets([at('env'), at('broken'), at('folder')]);
+    expect(targets.get(at('env'))).toMatchObject({ kind: 'file', isLink: true, realPath: `${remoteBase}/shared/env` });
+    expect(targets.get(at('broken'))).toMatchObject({ kind: 'unusable', reason: expect.stringContaining('broken link') });
+    expect(targets.get(at('folder'))).toMatchObject({ kind: 'unusable', reason: expect.stringContaining('link to a folder') });
+  });
 });
