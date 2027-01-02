@@ -98,16 +98,20 @@ async function attemptDial(
         return;
       }
       rejectConnect = reject;
-      const onReady = (): void => {
-        client.removeListener('error', onError);
-        resolve();
-      };
-      const onError = (error: Error): void => {
+      const settle = (finish: () => void): void => {
         client.removeListener('ready', onReady);
-        reject(error);
+        client.removeListener('error', onError);
+        client.removeListener('close', onClose);
+        finish();
       };
+      const onReady = (): void => settle(resolve);
+      const onError = (error: Error): void => settle(() => reject(error));
+      // A server may close without an error, for example when its login grace
+      // time ends while a prompt is open (register C-01).
+      const onClose = (): void => settle(() => reject(new Error(`${credential.host}:${credential.port} closed the connection during login`)));
       client.once('ready', onReady);
       client.once('error', onError);
+      client.once('close', onClose);
       client.connect(config);
     });
   } catch (error: unknown) {

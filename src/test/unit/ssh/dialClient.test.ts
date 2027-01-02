@@ -17,7 +17,7 @@ import { SshCredentialWithSecret } from '../../../models/SshCredential';
 
 const HOST_KEY = Buffer.from('fake-public-key');
 
-type AuthBehaviour = 'ready' | 'auth-failure' | 'keyboard-interactive';
+type AuthBehaviour = 'ready' | 'closes' | 'auth-failure' | 'keyboard-interactive';
 
 class FakeSshClient extends EventEmitter {
   connectConfig: ConnectConfig | undefined;
@@ -54,6 +54,10 @@ class FakeSshClient extends EventEmitter {
     switch (FakeSshClient.behaviour) {
       case 'ready':
         this.emit('ready');
+        return;
+      case 'closes':
+        this.emit('end');
+        this.emit('close');
         return;
       case 'auth-failure':
         this.emit('error', new Error('All configured authentication methods failed'));
@@ -163,6 +167,16 @@ describe('dialClient', () => {
 
     await expect(dialClient(credential, { interactive: true }, dependencies()))
       .rejects.toThrow('All configured authentication methods failed');
+
+    expect(clients).toHaveLength(1);
+    expect(clients[0].ended).toBe(true);
+  });
+
+  it('rejects when the server closes the connection during the login (register C-01)', async () => {
+    FakeSshClient.behaviour = 'closes';
+
+    await expect(dialClient(credential, { interactive: true }, dependencies()))
+      .rejects.toThrow(/closed the connection during login/);
 
     expect(clients).toHaveLength(1);
     expect(clients[0].ended).toBe(true);
