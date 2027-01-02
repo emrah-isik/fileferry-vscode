@@ -2,11 +2,14 @@ import * as vscode from 'vscode';
 import { RemoteFileItem } from '../remoteBrowser/RemoteFileItem';
 import { DefaultServerChangedError, RemoteOperations, showBatchStopped } from '../remoteBrowser/serverBoundOperations';
 import { dropDescendantTargets, describeRemotePaths } from './remoteTargets';
+import { ActionApprovals, activeApprovals } from './actionApprovals';
+import { pathLines } from '../deployment/approvalText';
 
 export async function deleteRemoteItem(
   targets: RemoteFileItem[],
   connection: RemoteOperations,
-  refresh: () => void
+  refresh: () => void,
+  protection?: ActionApprovals
 ): Promise<void> {
   // Deleting a selected folder deletes its selected children with it — drop
   // them up front so the confirmed count is honest and no delete can fail on
@@ -32,6 +35,18 @@ export async function deleteRemoteItem(
     confirmationDetail = undefined;
   }
 
+  const approvals = await activeApprovals(protection);
+  if (approvals) {
+    const remotePaths = dedupedTargets.map(target => target.entry.remotePath);
+    const hasFolder = dedupedTargets.some(target => target.entry.type === 'd');
+    await approvals.runApproved(connection.getCurrentServerId(), {
+      title: `delete ${dedupedTargets.length === 1 ? 'this from the server' : `${dedupedTargets.length} items from the server`}?`,
+      lines: [...pathLines(remotePaths), ...(hasFolder ? ['', 'A folder is deleted with everything in it.'] : [])],
+      refuse: 'Keep', goAhead: 'Delete', changes: { deletions: remotePaths },
+    }, () => deleteTargets(dedupedTargets, progressTitle, connection, refresh));
+    return;
+  }
+
   const confirmed = await vscode.window.showWarningMessage(
     confirmationMessage,
     { modal: true, ...(confirmationDetail !== undefined ? { detail: confirmationDetail } : {}) },
@@ -41,7 +56,15 @@ export async function deleteRemoteItem(
   if (confirmed !== 'Delete') {
     return;
   }
+  await deleteTargets(dedupedTargets, progressTitle, connection, refresh);
+}
 
+async function deleteTargets(
+  dedupedTargets: RemoteFileItem[],
+  progressTitle: string,
+  connection: RemoteOperations,
+  refresh: () => void
+): Promise<void> {
   const failures: { name: string; message: string }[] = [];
   let deletedCount = 0;
   let stopped = false;

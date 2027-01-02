@@ -6,6 +6,8 @@ import { RemoteEditSessionRegistry } from '../services/RemoteEditSessionRegistry
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
 import { pickRemoteDirectory } from './pickRemoteDirectory';
 import { dropDescendantTargets } from './remoteTargets';
+import { ActionApprovals, activeApprovals } from './actionApprovals';
+import { pathLines, shortened } from '../deployment/approvalText';
 
 export interface MoveRemoteItemDependencies {
   connection: RemoteOperations;
@@ -14,6 +16,7 @@ export interface MoveRemoteItemDependencies {
   output: vscode.OutputChannel;
   refresh: () => void;
   getCurrentPath: () => string | null;
+  protection?: ActionApprovals;
 }
 
 // Moves files and folders shown in the Remote Files panel (feature 33d).
@@ -31,7 +34,7 @@ export async function moveRemoteItem(
   targets: RemoteFileItem[],
   dependencies: MoveRemoteItemDependencies
 ): Promise<void> {
-  const { connection, configManager, registry, output, refresh, getCurrentPath } = dependencies;
+  const { connection, configManager, output, getCurrentPath } = dependencies;
 
   // A selected folder carries its selected descendants with it — moving both
   // would fail on the child (its path is gone) and overstate the summary.
@@ -110,7 +113,27 @@ export async function moveRemoteItem(
     await moveSingle(movableEntries[0], destination, serverName, serverId, dependencies);
     return;
   }
+  const carryOut = (): Promise<void> => moveMany(movableEntries, alreadyThereNames, destination, serverId, dependencies);
+  const approvals = await activeApprovals(dependencies.protection);
+  if (approvals) {
+    await approvals.runApproved(serverId, {
+      title: `move ${movableEntries.length} items on the server?`,
+      lines: [...pathLines(movableEntries.map(entry => entry.remotePath)), `to ${shortened(destination, 57)}`],
+      refuse: 'Do Not Move', goAhead: 'Move',
+      changes: { renames: movableEntries.map(entry => [entry.remotePath, destinationPath(destination, entry.name)]) },
+    }, carryOut);
+    return;
+  }
+  await carryOut();
+}
 
+async function moveMany(
+  movableEntries: RemoteEntry[],
+  alreadyThereNames: string[],
+  destination: string,
+  serverId: string,
+  { connection, registry, refresh }: MoveRemoteItemDependencies
+): Promise<void> {
   const failures: { name: string; message: string }[] = [];
   const collidedNames: string[] = [];
   let movedCount = 0;
@@ -183,49 +206,75 @@ async function moveSingle(
   const { connection, registry, refresh } = dependencies;
   const newPath = destinationPath(destination, entry.name);
 
-  // Once the colliding target is deleted, the server no longer matches the
-  // panel — refresh even if the move itself then fails.
-  let deletedCollidingTarget = false;
-  try {
-    const targetType = await connection.statRemoteType(newPath);
-    if (targetType === 'd') {
-      vscode.window.showErrorMessage(
-        `FileFerry: A folder named "${entry.name}" already exists in ${destination} — folders are never overwritten or merged.`
-      );
-      return;
-    }
-    if (targetType !== null) {
-      const choice = await vscode.window.showWarningMessage(
-        `${entry.name} already exists in ${destination} on "${serverName}".`,
-        {
-          modal: true,
-          detail: 'Overwriting will replace the remote file with the moved one.',
-        },
-        'Overwrite'
-      );
-      if (choice !== 'Overwrite') {
-        return;
-      }
-      await connection.deleteRemoteFile(newPath);
-      deletedCollidingTarget = true;
-    }
-
-    await connection.rename(entry.remotePath, newPath);
-  } catch (err: unknown) {
+  const failed = (err: unknown): void => {
     const message = err instanceof Error ? err.message : String(err);
     vscode.window.showErrorMessage(`FileFerry: Failed to move ${entry.name} — ${message}`);
-    if (deletedCollidingTarget) {
-      refresh();
-    }
+  };
+  let targetType: 'd' | '-' | null;
+  try {
+    targetType = await connection.statRemoteType(newPath);
+  } catch (err: unknown) {
+    failed(err);
     return;
   }
+  if (targetType === 'd') {
+    vscode.window.showErrorMessage(
+      `FileFerry: A folder named "${entry.name}" already exists in ${destination} — folders are never overwritten or merged.`
+    );
+    return;
+  }
+  const overwrites = targetType !== null;
 
-  // C2: rebind open edit sessions — exact match for a moved file, prefix match
-  // inside rewriteRemotePath for sessions on files inside a moved folder.
-  registry.rewriteRemotePath(serverId, entry.remotePath, newPath);
+  const carryOut = async (): Promise<void> => {
+    // Once the colliding target is deleted, the server no longer matches the
+    // panel — refresh even if the move itself then fails.
+    let deletedCollidingTarget = false;
+    try {
+      if (overwrites) {
+        await connection.deleteRemoteFile(newPath);
+        deletedCollidingTarget = true;
+      }
+      await connection.rename(entry.remotePath, newPath);
+    } catch (err: unknown) {
+      failed(err);
+      if (deletedCollidingTarget) {
+        refresh();
+      }
+      return;
+    }
 
-  vscode.window.setStatusBarMessage(`$(check) Moved ${entry.name} → ${destination}`, 3000);
-  refresh();
+    // C2: rebind open edit sessions — exact match for a moved file, prefix match
+    // inside rewriteRemotePath for sessions on files inside a moved folder.
+    registry.rewriteRemotePath(serverId, entry.remotePath, newPath);
+
+    vscode.window.setStatusBarMessage(`$(check) Moved ${entry.name} → ${destination}`, 3000);
+    refresh();
+  };
+
+  const approvals = await activeApprovals(dependencies.protection);
+  if (approvals) {
+    await approvals.runApproved(serverId, {
+      title: 'move this on the server?',
+      lines: [shortened(entry.remotePath), `to ${shortened(newPath, 57)}`, ...(overwrites ? ['', 'The file that is there is replaced.'] : [])],
+      refuse: 'Do Not Move', goAhead: 'Move',
+      changes: { renames: [[entry.remotePath, newPath]], deletions: overwrites ? [newPath] : [] },
+    }, carryOut);
+    return;
+  }
+  if (overwrites) {
+    const choice = await vscode.window.showWarningMessage(
+      `${entry.name} already exists in ${destination} on "${serverName}".`,
+      {
+        modal: true,
+        detail: 'Overwriting will replace the remote file with the moved one.',
+      },
+      'Overwrite'
+    );
+    if (choice !== 'Overwrite') {
+      return;
+    }
+  }
+  await carryOut();
 }
 
 // Remote paths are POSIX — joined with '/', never path.join.

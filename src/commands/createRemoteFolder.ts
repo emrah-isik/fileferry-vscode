@@ -2,12 +2,15 @@ import * as vscode from 'vscode';
 import { RemoteOperations } from '../remoteBrowser/serverBoundOperations';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
 import { validateRemoteEntryName } from '../utils/validation';
+import { ActionApprovals, activeApprovals } from './actionApprovals';
+import { shortened } from '../deployment/approvalText';
 
 export interface CreateRemoteFolderDependencies {
   connection: RemoteOperations;
   configManager: ProjectConfigManager;
   output: vscode.OutputChannel;
   refresh: () => void;
+  protection?: ActionApprovals;
 }
 
 // Creates a folder in a remote directory shown in the Remote Files panel
@@ -51,6 +54,10 @@ export async function createRemoteFolder(
     return;
   }
 
+  const failed = (err: unknown): void => {
+    const message = err instanceof Error ? err.message : String(err);
+    vscode.window.showErrorMessage(`FileFerry: Failed to create folder ${name} — ${message}`);
+  };
   try {
     const alreadyExists = await connection.exists(remotePath);
     if (alreadyExists) {
@@ -59,20 +66,35 @@ export async function createRemoteFolder(
       );
       return;
     }
-
-    await vscode.window.withProgress(
-      {
-        location: vscode.ProgressLocation.Notification,
-        title: `Creating folder ${name} on ${serverName}...`,
-      },
-      () => connection.createDirectory(remotePath)
-    );
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    vscode.window.showErrorMessage(`FileFerry: Failed to create folder ${name} — ${message}`);
+    failed(err);
     return;
   }
 
-  vscode.window.setStatusBarMessage(`$(check) Created folder ${name} on ${serverName}`, 3000);
-  refresh();
+  const carryOut = async (): Promise<void> => {
+    try {
+      await vscode.window.withProgress(
+        {
+          location: vscode.ProgressLocation.Notification,
+          title: `Creating folder ${name} on ${serverName}...`,
+        },
+        () => connection.createDirectory(remotePath)
+      );
+    } catch (err: unknown) {
+      failed(err);
+      return;
+    }
+    vscode.window.setStatusBarMessage(`$(check) Created folder ${name} on ${serverName}`, 3000);
+    refresh();
+  };
+
+  const approvals = await activeApprovals(dependencies.protection);
+  if (approvals) {
+    await approvals.runApproved(connection.getCurrentServerId(), {
+      title: 'create this folder on the server?', lines: [shortened(remotePath)],
+      refuse: 'Do Not Create', goAhead: 'Create', changes: { folders: [remotePath] },
+    }, carryOut);
+    return;
+  }
+  await carryOut();
 }

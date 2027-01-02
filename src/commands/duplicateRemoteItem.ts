@@ -10,6 +10,8 @@ import { UploadHistoryService } from '../services/UploadHistoryService';
 import { UploadHistoryEntry } from '../models/UploadHistoryEntry';
 import { validateRemoteEntryName } from '../utils/validation';
 import { walkRemoteTreeStrict, RemoteTreeSnapshot } from '../services/StrictRemoteTreeWalker';
+import { ActionApprovals, activeApprovals } from './actionApprovals';
+import { pathLines, shortened } from '../deployment/approvalText';
 
 
 // L4: auto-naming in multi mode tries "<stem> copy", then "copy 2".."copy 9",
@@ -21,6 +23,7 @@ export interface DuplicateRemoteItemDependencies {
   configManager: ProjectConfigManager;
   output: vscode.OutputChannel;
   refresh: () => void;
+  protection?: ActionApprovals;
 }
 
 // The default jest/withProgress mocks call the task without a token, and a
@@ -126,51 +129,68 @@ async function duplicateSingleFile(
     return;
   }
 
+  let targetType: 'd' | '-' | null;
   try {
-    const targetType = await connection.statRemoteType(newPath);
-    if (targetType === 'd') {
-      vscode.window.showErrorMessage(
-        `FileFerry: A folder named "${name}" already exists here — folders are never overwritten or merged.`
-      );
-      return;
-    }
-    if (targetType !== null) {
-      const choice = await vscode.window.showWarningMessage(
-        `${name} already exists on "${serverName}".`,
-        {
-          modal: true,
-          detail: `Overwriting will replace the remote file with a copy of "${entry.name}".`,
-        },
-        'Overwrite'
-      );
-      if (choice !== 'Overwrite') {
-        return;
-      }
-    }
+    targetType = await connection.statRemoteType(newPath);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     vscode.window.showErrorMessage(`FileFerry: Failed to duplicate ${entry.name} — ${message}`);
     return;
   }
-
-  const historyEntries: UploadHistoryEntry[] = [];
-  const result = await vscode.window.withProgress(
-    {
-      location: vscode.ProgressLocation.Window,
-      title: `Duplicating ${entry.name}...`,
-    },
-    () => transferRemoteFile(entry.name, entry.remotePath, newPath, dependencies.connection, entry.mode)
-  );
-  historyEntries.push(makeHistoryEntry(config, serverName, result.tempPath, newPath, result.error));
-  await logHistoryBatch(config, historyEntries, output);
-
-  if (result.error !== undefined) {
-    vscode.window.showErrorMessage(`FileFerry: Failed to duplicate ${entry.name} — ${result.error}`);
+  if (targetType === 'd') {
+    vscode.window.showErrorMessage(
+      `FileFerry: A folder named "${name}" already exists here — folders are never overwritten or merged.`
+    );
     return;
   }
 
-  vscode.window.setStatusBarMessage(`$(check) Duplicated ${entry.name} → ${name}`, 3000);
-  refresh();
+  const carryOut = async (): Promise<void> => {
+    const historyEntries: UploadHistoryEntry[] = [];
+    const result = await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Window,
+        title: `Duplicating ${entry.name}...`,
+      },
+      () => transferRemoteFile(entry.name, entry.remotePath, newPath, dependencies.connection, entry.mode)
+    );
+    historyEntries.push(makeHistoryEntry(config, serverName, result.tempPath, newPath, result.error));
+    await logHistoryBatch(config, historyEntries, output);
+
+    if (result.error !== undefined) {
+      vscode.window.showErrorMessage(`FileFerry: Failed to duplicate ${entry.name} — ${result.error}`);
+      return;
+    }
+
+    vscode.window.setStatusBarMessage(`$(check) Duplicated ${entry.name} → ${name}`, 3000);
+    refresh();
+  };
+
+  const approvals = await activeApprovals(dependencies.protection);
+  if (approvals) {
+    await approvals.runApproved(connection.getCurrentServerId(), {
+      title: 'duplicate this on the server?',
+      lines: [
+        shortened(entry.remotePath), `as ${shortened(newPath, 57)}`,
+        ...(targetType !== null ? ['', 'The file with the new name is replaced.'] : []),
+      ],
+      refuse: 'Do Not Duplicate', goAhead: 'Duplicate', changes: { uploads: [newPath] },
+    }, carryOut);
+    return;
+  }
+  if (targetType !== null) {
+    const choice = await vscode.window.showWarningMessage(
+      `${name} already exists on "${serverName}".`,
+      {
+        modal: true,
+        detail: `Overwriting will replace the remote file with a copy of "${entry.name}".`,
+      },
+      'Overwrite'
+    );
+    if (choice !== 'Overwrite') {
+      return;
+    }
+  }
+  await carryOut();
 }
 
 // 33g single-folder flow: cheap collision check → strict pre-walk → one
@@ -219,6 +239,46 @@ async function duplicateSingleFolder(
     return;
   }
 
+  const carryOut = async (): Promise<void> => {
+    const historyEntries: UploadHistoryEntry[] = [];
+    const outcome: FolderCopyOutcome = { copied: 0, remaining: 0, failures: [], stopped: false };
+
+    await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: `Duplicating ${snapshot.files.length} file${snapshot.files.length === 1 ? '' : 's'}...`,
+        cancellable: true,
+      },
+      async (progress, token) => {
+        const result = await copyFolderTree(
+          entry.remotePath, newPath, snapshot, serverName, config, dependencies.connection,
+          historyEntries, progress, token
+        );
+        outcome.copied = result.copied;
+        outcome.remaining = result.remaining;
+        outcome.failures = result.failures;
+        outcome.stopped = result.stopped;
+      }
+    );
+
+    await logHistoryBatch(config, historyEntries, output);
+    reportFolderOutcome(outcome, snapshot.files.length, `${entry.name} → ${name}`);
+    // The skeleton was written the moment the copy started — always refresh.
+    refresh();
+  };
+
+  const approvals = await activeApprovals(dependencies.protection);
+  if (approvals) {
+    await approvals.runApproved(connection.getCurrentServerId(), {
+      title: 'duplicate this folder on the server?',
+      lines: [
+        shortened(entry.remotePath), `as ${shortened(newPath, 57)}`, describeSnapshot(snapshot), '',
+        'Cancelling or a failure leaves a partial copy.',
+      ],
+      refuse: 'Do Not Duplicate', goAhead: 'Duplicate', changes: folderCopyChanges(entry.remotePath, newPath, snapshot),
+    }, carryOut);
+    return;
+  }
   const confirmed = await vscode.window.showWarningMessage(
     `Duplicate "${entry.remotePath}" → "${name}" — ${describeSnapshot(snapshot)}?`,
     {
@@ -230,32 +290,18 @@ async function duplicateSingleFolder(
   if (confirmed !== 'Duplicate') {
     return;
   }
+  await carryOut();
+}
 
-  const historyEntries: UploadHistoryEntry[] = [];
-  const outcome: FolderCopyOutcome = { copied: 0, remaining: 0, failures: [], stopped: false };
-
-  await vscode.window.withProgress(
-    {
-      location: vscode.ProgressLocation.Notification,
-      title: `Duplicating ${snapshot.files.length} file${snapshot.files.length === 1 ? '' : 's'}...`,
-      cancellable: true,
-    },
-    async (progress, token) => {
-      const result = await copyFolderTree(
-        entry.remotePath, newPath, snapshot, serverName, config, dependencies.connection,
-        historyEntries, progress, token
-      );
-      outcome.copied = result.copied;
-      outcome.remaining = result.remaining;
-      outcome.failures = result.failures;
-      outcome.stopped = result.stopped;
-    }
-  );
-
-  await logHistoryBatch(config, historyEntries, output);
-  reportFolderOutcome(outcome, snapshot.files.length, `${entry.name} → ${name}`);
-  // The skeleton was written the moment the copy started — always refresh.
-  refresh();
+// Everything a folder copy writes.
+function folderCopyChanges(
+  sourceRoot: string, destinationRoot: string, snapshot: RemoteTreeSnapshot
+): { uploads: string[]; folders: string[] } {
+  const moved = (remotePath: string): string => destinationRoot + remotePath.slice(sourceRoot.length);
+  return {
+    uploads: snapshot.files.map(file => moved(file.remotePath)),
+    folders: [destinationRoot, ...snapshot.directories.map(moved)],
+  };
 }
 
 // Multi mode (33c files + 33g folders): never prompts for names, never
@@ -268,7 +314,7 @@ async function duplicateMany(
   config: ProjectConfig,
   dependencies: DuplicateRemoteItemDependencies
 ): Promise<void> {
-  const { connection, output, refresh } = dependencies;
+  const { connection, output } = dependencies;
   const folderEntries = entries.filter(isFolderLike);
 
   const snapshots = new Map<string, RemoteTreeSnapshot>();
@@ -305,6 +351,42 @@ async function duplicateMany(
     return;
   }
 
+  const approvals = await activeApprovals(dependencies.protection);
+  if (approvals) {
+    // The names are found now, because the approval names them.
+    const newPaths = new Map<string, string | null>();
+    try {
+      for (const entry of entries) {
+        newPaths.set(entry.remotePath, await findAvailableCopyPath(entry, connection));
+      }
+    } catch (err: unknown) {
+      vscode.window.showErrorMessage(`FileFerry: Nothing was duplicated — ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    const uploads: string[] = [];
+    const folders: string[] = [];
+    for (const entry of entries) {
+      const newPath = newPaths.get(entry.remotePath);
+      const snapshot = snapshots.get(entry.remotePath);
+      if (newPath && snapshot) {
+        const changes = folderCopyChanges(entry.remotePath, newPath, snapshot);
+        uploads.push(...changes.uploads);
+        folders.push(...changes.folders);
+      } else if (newPath) {
+        uploads.push(newPath);
+      }
+    }
+    await approvals.runApproved(connection.getCurrentServerId(), {
+      title: `duplicate ${entries.length} items on the server?`,
+      lines: [
+        ...pathLines([...newPaths.values()].filter((newPath): newPath is string => newPath !== null)),
+        '', `${uploads.length} files are written. Nothing is replaced.`,
+      ],
+      refuse: 'Do Not Duplicate', goAhead: 'Duplicate', changes: { uploads, folders },
+    }, () => duplicateAll(entries, folderEntries, snapshots, serverName, config, dependencies, newPaths));
+    return;
+  }
+
   if (folderEntries.length > 0) {
     const walkedFiles = [...snapshots.values()].reduce((sum, snapshot) => sum + snapshot.files.length, 0);
     const directFileEntries = entries.filter(entry => !isFolderLike(entry));
@@ -327,7 +409,18 @@ async function duplicateMany(
       return;
     }
   }
+  await duplicateAll(entries, folderEntries, snapshots, serverName, config, dependencies);
+}
 
+async function duplicateAll(
+  entries: RemoteEntry[],
+  folderEntries: RemoteEntry[],
+  snapshots: Map<string, RemoteTreeSnapshot>,
+  serverName: string,
+  config: ProjectConfig,
+  { connection, output, refresh }: DuplicateRemoteItemDependencies,
+  approvedPaths?: Map<string, string | null>
+): Promise<void> {
   const historyEntries: UploadHistoryEntry[] = [];
   const failures: { label: string; message: string }[] = [];
   const skippedNames: string[] = [];
@@ -353,7 +446,7 @@ async function duplicateMany(
 
         let newPath: string | null = null;
         try {
-          newPath = await findAvailableCopyPath(entry, connection);
+          newPath = approvedPaths ? approvedPaths.get(entry.remotePath) ?? null : await findAvailableCopyPath(entry, connection);
         } catch (err: unknown) {
           if (err instanceof DefaultServerChangedError) {
             stopped = true;

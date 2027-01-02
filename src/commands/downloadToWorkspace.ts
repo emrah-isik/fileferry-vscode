@@ -5,11 +5,14 @@ import { RemoteEntry } from '../remoteBrowser/RemoteFileItem';
 import { DefaultServerChangedError, RemoteOperations, showBatchStopped } from '../remoteBrowser/serverBoundOperations';
 import { PathResolver } from '../path/PathResolver';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
+import { ActionApprovals, activeApprovals } from './actionApprovals';
+import { countOf, pathLines } from '../deployment/approvalText';
 
 export async function downloadToWorkspace(
   entries: RemoteEntry[],
   connection: RemoteOperations,
-  configManager: ProjectConfigManager
+  configManager: ProjectConfigManager,
+  protection?: ActionApprovals
 ): Promise<void> {
   if (entries.length === 0) {
     return;
@@ -73,6 +76,49 @@ export async function downloadToWorkspace(
     return;
   }
 
+  const approvals = await activeApprovals(protection);
+  if (approvals) {
+    const replaced = await locallyDifferent(downloadTasks, connection);
+    if (replaced.length > 0) {
+      await approvals.runApproved(connection.getCurrentServerId(), {
+        title: `replace ${countOf(replaced.length, 'local file')}?`,
+        lines: [...pathLines(replaced), '', 'They have other contents than the files on the server.'],
+        refuse: 'Keep Local Files', goAhead: 'Replace', changes: {},
+      }, () => downloadAll(downloadTasks, skippedFolderCount, isMultiTarget, workspaceRoot, connection));
+      return;
+    }
+  }
+  await downloadAll(downloadTasks, skippedFolderCount, isMultiTarget, workspaceRoot, connection);
+}
+
+interface DownloadTask {
+  entry: RemoteEntry;
+  localPath: string;
+}
+
+/** The local files a download would change. One that cannot be read counts as well. */
+async function locallyDifferent(downloadTasks: DownloadTask[], connection: RemoteOperations): Promise<string[]> {
+  const different: string[] = [];
+  for (const { entry, localPath } of downloadTasks) {
+    const local = await fs.readFile(localPath).catch((error: NodeJS.ErrnoException) => (error.code === 'ENOENT' ? null : undefined));
+    if (local === null) {
+      continue;
+    }
+    const remote = await connection.downloadFile(entry.remotePath).catch(() => undefined);
+    if (local === undefined || remote === undefined || !local.equals(remote)) {
+      different.push(localPath);
+    }
+  }
+  return different;
+}
+
+async function downloadAll(
+  downloadTasks: DownloadTask[],
+  skippedFolderCount: number,
+  isMultiTarget: boolean,
+  workspaceRoot: string,
+  connection: RemoteOperations
+): Promise<void> {
   const failures: { name: string; message: string }[] = [];
   let downloadedCount = 0;
   let stopped = false;

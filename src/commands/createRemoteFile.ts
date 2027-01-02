@@ -10,6 +10,8 @@ import { UploadHistoryService } from '../services/UploadHistoryService';
 import { UploadHistoryEntry } from '../models/UploadHistoryEntry';
 import { validateRemoteEntryName } from '../utils/validation';
 import { openRemoteFile } from './openRemoteFile';
+import { ActionApprovals, activeApprovals } from './actionApprovals';
+import { shortened } from '../deployment/approvalText';
 
 
 export interface CreateRemoteFileDependencies {
@@ -18,6 +20,7 @@ export interface CreateRemoteFileDependencies {
   registry: RemoteEditSessionRegistry;
   output: vscode.OutputChannel;
   refresh: () => void;
+  protection?: ActionApprovals;
 }
 
 // Creates an empty file in a remote directory shown in the Remote Files panel
@@ -64,62 +67,76 @@ export async function createRemoteFile(
     return;
   }
 
+  let alreadyExists: boolean;
   try {
-    const alreadyExists = await connection.exists(remotePath);
-    if (alreadyExists) {
-      const choice = await vscode.window.showWarningMessage(
-        `${name} already exists in ${parentPath} on "${serverName}".`,
+    alreadyExists = await connection.exists(remotePath);
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    vscode.window.showErrorMessage(`FileFerry: Failed to create ${name} — ${message}`);
+    return;
+  }
+
+  const carryOut = async (): Promise<void> => {
+    const hash = crypto.createHash('md5').update(remotePath).digest('hex').slice(0, 8);
+    // Resolved before the try so the history rows below can name it; if the
+    // private folder cannot be created the failure is reported like any other.
+    let tempPath = `${name}.create.${hash}`;
+
+    try {
+      tempPath = await privateTempDirectory.write('browse', tempPath, '');
+      await vscode.window.withProgress(
         {
-          modal: true,
-          detail: 'Overwriting will replace the remote file with an empty one.',
+          location: vscode.ProgressLocation.Notification,
+          title: `Creating ${name} on ${serverName}...`,
         },
-        'Overwrite'
+        () => connection.uploadFile(tempPath, remotePath)
       );
-      if (choice !== 'Overwrite') {
-        return;
-      }
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      await logHistory(config, serverName, tempPath, remotePath, output, 'failed', message);
+      vscode.window.showErrorMessage(`FileFerry: Failed to create ${name} — ${message}`);
+      return;
+    } finally {
+      await privateTempDirectory.remove(tempPath);
     }
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    vscode.window.showErrorMessage(`FileFerry: Failed to create ${name} — ${message}`);
-    return;
-  }
 
-  const hash = crypto.createHash('md5').update(remotePath).digest('hex').slice(0, 8);
-  // Resolved before the try so the history rows below can name it; if the
-  // private folder cannot be created the failure is reported like any other.
-  let tempPath = `${name}.create.${hash}`;
+    await logHistory(config, serverName, tempPath, remotePath, output, 'success');
+    vscode.window.setStatusBarMessage(`$(check) Created ${name} on ${serverName}`, 3000);
+    refresh();
 
-  try {
-    tempPath = await privateTempDirectory.write('browse', tempPath, '');
-    await vscode.window.withProgress(
-      {
-        location: vscode.ProgressLocation.Notification,
-        title: `Creating ${name} on ${serverName}...`,
-      },
-      () => connection.uploadFile(tempPath, remotePath)
-    );
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    await logHistory(config, serverName, tempPath, remotePath, output, 'failed', message);
-    vscode.window.showErrorMessage(`FileFerry: Failed to create ${name} — ${message}`);
-    return;
-  } finally {
-    await privateTempDirectory.remove(tempPath);
-  }
-
-  await logHistory(config, serverName, tempPath, remotePath, output, 'success');
-  vscode.window.setStatusBarMessage(`$(check) Created ${name} on ${serverName}`, 3000);
-  refresh();
-
-  const syntheticEntry: RemoteEntry = {
-    name,
-    type: '-',
-    size: 0,
-    modifyTime: Date.now(),
-    remotePath,
+    const syntheticEntry: RemoteEntry = {
+      name,
+      type: '-',
+      size: 0,
+      modifyTime: Date.now(),
+      remotePath,
+    };
+    await openRemoteFile(syntheticEntry, connection, registry);
   };
-  await openRemoteFile(syntheticEntry, connection, registry);
+
+  const approvals = await activeApprovals(dependencies.protection);
+  if (approvals) {
+    await approvals.runApproved(connection.getCurrentServerId(), {
+      title: 'create this file on the server?',
+      lines: [shortened(remotePath), ...(alreadyExists ? ['', 'It exists. Its contents are replaced by nothing.'] : [])],
+      refuse: 'Do Not Create', goAhead: 'Create', changes: { uploads: [remotePath] },
+    }, carryOut);
+    return;
+  }
+  if (alreadyExists) {
+    const choice = await vscode.window.showWarningMessage(
+      `${name} already exists in ${parentPath} on "${serverName}".`,
+      {
+        modal: true,
+        detail: 'Overwriting will replace the remote file with an empty one.',
+      },
+      'Overwrite'
+    );
+    if (choice !== 'Overwrite') {
+      return;
+    }
+  }
+  await carryOut();
 }
 
 async function logHistory(

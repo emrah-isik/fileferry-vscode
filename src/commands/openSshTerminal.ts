@@ -3,6 +3,8 @@ import { CredentialManager } from '../storage/CredentialManager';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
 import { SshTerminal, SshTerminalDependencies } from '../terminal/SshTerminal';
 import { describeRoute } from '../ssh/routeDescription';
+import { ActionApprovals, activeApprovals } from './actionApprovals';
+import { shortened } from '../deployment/approvalText';
 
 /**
  * Open SSH Terminal (feature 20, Q11) — one core behind three entry points:
@@ -17,6 +19,7 @@ export interface OpenSshTerminalDependencies {
   configManager: Pick<ProjectConfigManager, 'getConfig' | 'getServerById'>;
   credentialManager: Pick<CredentialManager, 'getAll' | 'getWithSecret'>;
   terminal: SshTerminalDependencies;
+  protection?: ActionApprovals;
 }
 
 export interface OpenSshTerminalSelection {
@@ -62,17 +65,30 @@ export async function openSshTerminal(
   }
   const remotePath = selection.remotePath ?? server.rootPath;
 
-  const pty = new SshTerminal(
-    {
-      serverName,
-      remotePath,
-      // The banner mirrors the Servers tooltip (explicit hops, or the
-      // alias's ProxyJump chain — 18b); the dial resolves the same route.
-      route: describeRoute(credential, credentials, dependencies.terminal.sshConfig),
-      resolveCredential: () => dependencies.credentialManager.getWithSecret(server.credentialId),
-    },
-    dependencies.terminal
-  );
-  const terminal = vscode.window.createTerminal({ name: `FileFerry: ${serverName} — ${remotePath}`, pty });
-  terminal.show();
+  const open = async (): Promise<void> => {
+    const pty = new SshTerminal(
+      {
+        serverName,
+        remotePath,
+        // The banner mirrors the Servers tooltip (explicit hops, or the
+        // alias's ProxyJump chain — 18b); the dial resolves the same route.
+        route: describeRoute(credential, credentials, dependencies.terminal.sshConfig),
+        resolveCredential: () => dependencies.credentialManager.getWithSecret(server.credentialId),
+      },
+      dependencies.terminal
+    );
+    const terminal = vscode.window.createTerminal({ name: `FileFerry: ${serverName} — ${remotePath}`, pty });
+    terminal.show();
+  };
+
+  const approvals = await activeApprovals(dependencies.protection);
+  if (approvals) {
+    await approvals.runApproved(serverId, {
+      title: 'open an SSH terminal?',
+      lines: [`Folder: ${shortened(remotePath, 52)}`, '', 'FileFerry does not control what is typed in it, by you or by an agent.'],
+      refuse: 'Do Not Open', goAhead: 'Open Terminal', changes: {},
+    }, open);
+    return;
+  }
+  await open();
 }

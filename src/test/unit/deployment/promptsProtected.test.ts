@@ -2,6 +2,16 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { uploadSelected } from '../../../commands/uploadSelected';
+import { deleteRemoteItem } from '../../../commands/deleteRemoteItem';
+import { renameRemoteItem } from '../../../commands/renameRemoteItem';
+import { moveRemoteItem } from '../../../commands/moveRemoteItem';
+import { chmodRemoteItem } from '../../../commands/chmodRemoteItem';
+import { createRemoteFile } from '../../../commands/createRemoteFile';
+import { createRemoteFolder } from '../../../commands/createRemoteFolder';
+import { duplicateRemoteItem } from '../../../commands/duplicateRemoteItem';
+import { uploadFilesHere } from '../../../commands/uploadHere';
+import { downloadToWorkspace } from '../../../commands/downloadToWorkspace';
+import { openSshTerminal } from '../../../commands/openSshTerminal';
 import { uploadToServers } from '../../../commands/uploadToServers';
 import { syncToRemote } from '../../../commands/syncToRemote';
 import { CommandHarness } from '../../helpers/commandHarness';
@@ -289,6 +299,117 @@ describe('questions per action, protection on', () => {
       expect(harness.messages.sort()).toEqual([
         'FileFerry: "Production": 1 file(s) uploaded.', 'FileFerry: "Staging": 1 file(s) failed. Done: nothing was changed.',
       ]);
+    });
+  });
+
+  describe('Remote Files', () => {
+    const at = (name: string, type: 'd' | '-' = '-') => harness.item(name, type);
+    interface PanelRow { action: string; run(): Promise<unknown>; asks: string[]; changes: string[]; says: string }
+    const inFolderSub = (): void => {
+      harness.server.add('/www/sub', '', 1000, 'd');
+      harness.pickAnswer = items => items.find(item => item.label === '$(folder) sub') ?? items[0];
+    };
+    const PICKED = ['pick: $(folder) sub', 'pick: $(check) Select this folder'];
+
+    const ROWS: PanelRow[] = [
+      { action: 'delete', asks: ['modal: Delete'], changes: ['delete /www/a.php', 'delete /www/sub'], says: 'deleted with everything in it',
+        run: () => { harness.server.add('/www/a.php'); harness.server.add('/www/sub/b.php'); return deleteRemoteItem([at('a.php'), at('sub', 'd')], harness.connection, () => undefined, harness.panel().protection); } },
+      { action: 'upload files here', asks: ['file dialog', 'modal: Upload'], changes: ['upload /www/a.php'], says: '/www/a.php',
+        run: () => { harness.local('a.php'); return uploadFilesHere('/www', harness.panel()); } },
+      { action: 'rename', asks: ['input', 'modal: Rename'], changes: ['rename /www/a.php /www/new-name'], says: 'to /www/new-name',
+        run: () => { harness.server.add('/www/a.php'); return renameRemoteItem(at('a.php').entry, harness.panel()); } },
+      { action: 'rename over a file', asks: ['input', 'modal: Rename'], changes: ['delete /www/new-name', 'rename /www/a.php /www/new-name'], says: 'is replaced',
+        run: () => { harness.server.add('/www/a.php'); harness.server.add('/www/new-name'); return renameRemoteItem(at('a.php').entry, harness.panel()); } },
+      { action: 'move', asks: [...PICKED, 'modal: Move'], changes: ['rename /www/a.php /www/sub/a.php'], says: 'to /www/sub/a.php',
+        run: () => { harness.server.add('/www/a.php'); inFolderSub(); return moveRemoteItem([at('a.php')], harness.panel()); } },
+      { action: 'move over a file', asks: [...PICKED, 'modal: Move'], changes: ['delete /www/sub/a.php', 'rename /www/a.php /www/sub/a.php'], says: 'is replaced',
+        run: () => { harness.server.add('/www/a.php'); inFolderSub(); harness.server.add('/www/sub/a.php'); return moveRemoteItem([at('a.php')], harness.panel()); } },
+      { action: 'move several', asks: [...PICKED, 'modal: Move'], changes: ['rename /www/a.php /www/sub/a.php', 'rename /www/b.php /www/sub/b.php'], says: '/www/b.php',
+        run: () => { harness.server.add('/www/a.php'); harness.server.add('/www/b.php'); inFolderSub(); return moveRemoteItem([at('a.php'), at('b.php')], harness.panel()); } },
+      { action: 'change permissions', asks: ['input', 'modal: Change'], changes: ['chmod 600 /www/a.php', 'chmod 600 /www/b.php'], says: 'change permissions to 600?',
+        run: () => { harness.inputAnswer = '600'; harness.server.add('/www/a.php'); harness.server.add('/www/b.php'); return chmodRemoteItem([at('a.php'), at('b.php')], harness.panel()); } },
+      { action: 'new file', asks: ['input', 'modal: Create'], changes: ['upload /www/new-name'], says: '/www/new-name',
+        run: () => createRemoteFile('/www', harness.panel()) },
+      { action: 'new file over a file', asks: ['input', 'modal: Create'], changes: ['upload /www/new-name'], says: 'It exists',
+        run: () => { harness.server.add('/www/new-name'); return createRemoteFile('/www', harness.panel()); } },
+      { action: 'new folder', asks: ['input', 'modal: Create'], changes: ['mkdir /www/new-name'], says: '/www/new-name',
+        run: () => createRemoteFolder('/www', harness.panel()) },
+      { action: 'duplicate a file', asks: ['input', 'modal: Duplicate'], changes: ['upload /www/new-name'], says: 'as /www/new-name',
+        run: () => { harness.server.add('/www/a.php'); return duplicateRemoteItem([at('a.php')], harness.panel()); } },
+      { action: 'duplicate over a file', asks: ['input', 'modal: Duplicate'], changes: ['upload /www/new-name'], says: 'is replaced',
+        run: () => { harness.server.add('/www/a.php'); harness.server.add('/www/new-name'); return duplicateRemoteItem([at('a.php')], harness.panel()); } },
+      { action: 'duplicate a folder', asks: ['input', 'modal: Duplicate'], says: '1 file',
+        changes: ['mkdir /www/new-name', 'mkdir /www/new-name/deep', 'upload /www/new-name/deep/a.php'],
+        run: () => { harness.server.add('/www/sub/deep/a.php'); return duplicateRemoteItem([at('sub', 'd')], harness.panel()); } },
+      { action: 'duplicate several', asks: ['modal: Duplicate'], says: '/www/a copy 2.php',
+        changes: ['mkdir /www/sub copy', 'upload /www/a copy 2.php', 'upload /www/sub copy/b.php'],
+        run: () => { ['/www/a.php', '/www/a copy.php', '/www/sub/b.php'].forEach(name => harness.server.add(name)); return duplicateRemoteItem([at('a.php'), at('sub', 'd')], harness.panel()); } },
+    ];
+
+    it.each(ROWS.map(row => [row.action, row] as const))('%s: one modal, after the value is known', async (_action, row) => {
+      await row.run();
+      expectAsked(row.asks, row.changes);
+      expect(harness.modals).toHaveLength(1);
+      expect(harness.modals[0]).toContain('SFTP u@h:22');
+      expect(harness.modals[0]).toContain(row.says);
+    });
+
+    it.each(ROWS.map(row => [row.action, row] as const))('%s: the first button, and Cancel, change nothing', async (_action, row) => {
+      harness.modalAnswer = buttons => buttons[0];
+      await row.run();
+      expect(harness.server.changes).toEqual([]);
+      harness.modalAnswer = () => undefined;
+      await row.run();
+      expect(harness.server.changes).toEqual([]);
+      expect(harness.messages.filter(text => /fail/i.test(text))).toEqual([]);
+    });
+
+    it('a second action on the same connection asks again', async () => {
+      ['/www/a.php', '/www/b.php'].forEach(name => harness.server.add(name));
+      const { protection } = harness.panel();
+      await deleteRemoteItem([at('a.php')], harness.connection, () => undefined, protection);
+      await expect(harness.connection.deleteRemoteFile('/www/b.php')).rejects.toThrow('not approved');
+      await deleteRemoteItem([at('b.php')], harness.connection, () => undefined, protection);
+      expectAsked(['modal: Delete', 'modal: Delete'], ['delete /www/a.php', 'delete /www/b.php']);
+    });
+
+    it('a command that forgets to ask changes nothing', async () => {
+      harness.server.add('/www/a.php');
+      await deleteRemoteItem([at('a.php')], harness.connection, () => undefined);
+      expect(harness.server.changes).toEqual([]);
+      expect(harness.messages[0]).toContain('not approved');
+    });
+  });
+
+  describe('downloads and terminals', () => {
+    const download = () => downloadToWorkspace([harness.item('a.php').entry], harness.connection, harness.configManager, harness.panel().protection);
+
+    it('a download asks only before it replaces other contents', async () => {
+      harness.server.add('/www/a.php', 'from the server');
+      await download();
+      await download();
+      expect(harness.asked).toEqual([]);
+      harness.local('a.php', 'mine');
+      harness.modalAnswer = buttons => buttons[0];
+      await download();
+      expect(fs.readFileSync(path.join(harness.workspace, 'a.php'), 'utf-8')).toBe('mine');
+      harness.modalAnswer = buttons => buttons[1];
+      await download();
+      expect(fs.readFileSync(path.join(harness.workspace, 'a.php'), 'utf-8')).toBe('from the server');
+      expect(harness.asked).toEqual(['modal: Keep Local Files', 'modal: Replace']);
+    });
+
+    it('every terminal asks, and says what it does not control', async () => {
+      const open = () => openSshTerminal({ serverId: null }, { ...harness.panel(), credentialManager: harness.credentialManager, terminal: {} as never });
+      harness.modalAnswer = buttons => buttons[0];
+      await open();
+      expect(vscode.window.createTerminal).not.toHaveBeenCalled();
+      harness.modalAnswer = buttons => buttons[1];
+      await open();
+      await open();
+      expect(vscode.window.createTerminal).toHaveBeenCalledTimes(2);
+      expect(harness.modals).toHaveLength(3);
+      expect(harness.modals[0]).toContain('does not control what is typed');
     });
   });
 
