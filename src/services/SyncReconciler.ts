@@ -10,13 +10,17 @@ export interface LocalFileEntry {
 /** A remote file discovered by walking the mapped remote tree. */
 export interface RemoteFileEntry {
   remotePath: string;
-  modifyTimeMs: number; // from listDirectoryDetailed (FileEntry.modifyTime, ms)
+  // From listDirectoryDetailed (FileEntry.modifyTime, ms). For a link, the date
+  // of its real file, or null when that is unknown.
+  modifyTimeMs: number | null;
+  isLink?: boolean;
 }
 
 export interface SyncPlan {
   toUpload: ResolvedUploadItem[]; // local-only + local strictly newer
   upToDate: ResolvedUploadItem[]; // both sides, same-age or remote-newer (skipped)
   remoteExtras: string[]; // remote paths with no eligible local counterpart
+  skippedLinks: ResolvedUploadItem[]; // a link on the server whose real file has no known date
 }
 
 export interface ReconcileOptions {
@@ -56,6 +60,7 @@ export function reconcile(
   const localRemotePaths = new Set<string>();
   const toUpload: ResolvedUploadItem[] = [];
   const upToDate: ResolvedUploadItem[] = [];
+  const skippedLinks: ResolvedUploadItem[] = [];
 
   for (const localFile of localFiles) {
     localRemotePaths.add(localFile.remotePath);
@@ -70,6 +75,11 @@ export function reconcile(
       continue;
     }
 
+    if (remoteMatch.modifyTimeMs === null) {
+      skippedLinks.push(item); // may be newer on the server: never overwrite unseen
+      continue;
+    }
+
     const adjustedRemoteMtime = remoteMatch.modifyTimeMs - timeOffsetMs;
     if (localFile.modifyTimeMs > adjustedRemoteMtime) {
       toUpload.push(item); // strictly newer locally
@@ -80,6 +90,9 @@ export function reconcile(
 
   const remoteExtras: string[] = [];
   for (const remoteFile of remoteFiles) {
+    if (remoteFile.isLink) {
+      continue; // never deleted, whatever it points to
+    }
     if (localRemotePaths.has(remoteFile.remotePath)) {
       continue; // has a local counterpart
     }
@@ -89,5 +102,5 @@ export function reconcile(
     remoteExtras.push(remoteFile.remotePath);
   }
 
-  return { toUpload, upToDate, remoteExtras };
+  return { toUpload, upToDate, remoteExtras, skippedLinks };
 }

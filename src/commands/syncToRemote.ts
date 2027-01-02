@@ -14,6 +14,7 @@ import { UploadHistoryService } from '../services/UploadHistoryService';
 import { summaryToHistoryEntries } from '../services/summaryToHistoryEntries';
 import { reconcile, LocalFileEntry, RemoteFileEntry } from '../services/SyncReconciler';
 import { walkLocalTree, walkRemoteTree } from '../services/SyncTreeWalker';
+import { uploadReplacesLinks } from '../services/remoteLinks';
 import { ProjectConfig, ProjectServer } from '../models/ProjectConfig';
 import { CredentialManager } from '../storage/CredentialManager';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
@@ -233,7 +234,9 @@ async function runSyncForScope(
       },
       async (progress, token) => {
         progress.report({ message: 'Walking remote tree...' });
-        const remoteFiles = await gatherRemoteFiles(target, remoteRoots, token);
+        const remoteFiles = await gatherRemoteFiles(
+          target, remoteRoots, token, new Set(localFiles.map(file => file.remotePath))
+        );
         if (token.isCancellationRequested) {
           // The walk stopped early: files missing from the list are not new.
           return null;
@@ -252,6 +255,19 @@ async function runSyncForScope(
   if (plan === null) {
     vscode.window.showInformationMessage('FileFerry: Sync cancelled. Nothing was uploaded or deleted.');
     return;
+  }
+
+  if (plan.skippedLinks.length > 0) {
+    dependencies.output.appendLine(
+      `FileFerry (sync): ${plan.skippedLinks.length} file(s) not uploaded, they are links on the server whose real file could not be checked:`
+    );
+    for (const item of plan.skippedLinks) {
+      dependencies.output.appendLine(`  - ${item.remotePath}`);
+    }
+    vscode.window.showWarningMessage(
+      `FileFerry: ${plan.skippedLinks.length} file(s) not uploaded: links on the server whose real file could not be checked. ` +
+      'They are listed in the FileFerry output.'
+    );
   }
 
   if (plan.toUpload.length === 0 && plan.remoteExtras.length === 0) {
@@ -516,18 +532,32 @@ function gatherLocalFilesUnder(
 async function gatherRemoteFiles(
   target: ConnectTargetWithSecret,
   remoteRoots: string[],
-  token: CancellationToken
+  token: CancellationToken,
+  localRemotePaths: ReadonlySet<string>
 ): Promise<RemoteFileEntry[]> {
   const transfer: TransferService = createTransferService(target.type);
   await transfer.connect(target, {
     password: target.password,
     passphrase: target.passphrase,
   });
+  // The date of the file behind a link. Only for links that stand where a local
+  // file would go, and not over FTP, whose listing dates the link itself.
+  const linkDate = async (remotePath: string): Promise<number | null> => {
+    if (uploadReplacesLinks(target.type) || !localRemotePaths.has(remotePath)) {
+      return null;
+    }
+    try {
+      const isFile = (await transfer.statType(remotePath)) === '-';
+      return isFile ? (await transfer.stat(remotePath))?.mtime.getTime() ?? null : null;
+    } catch {
+      return null;
+    }
+  };
   try {
     const entries: RemoteFileEntry[] = [];
     const seen = new Set<string>();
     for (const remoteRoot of remoteRoots) {
-      for (const entry of await walkRemoteTree(transfer, remoteRoot, token, SYNC_IGNORED_DIRECTORY_NAMES)) {
+      for (const entry of await walkRemoteTree(transfer, remoteRoot, token, SYNC_IGNORED_DIRECTORY_NAMES, linkDate)) {
         if (!seen.has(entry.remotePath)) {
           seen.add(entry.remotePath);
           entries.push(entry);

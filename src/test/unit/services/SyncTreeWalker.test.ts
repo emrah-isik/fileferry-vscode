@@ -48,6 +48,21 @@ describe('walkRemoteTree', () => {
     expect(files.map(file => file.remotePath)).toEqual(['/var/www/index.php']);
   });
 
+  it('reports links as links, dated by the real file, when asked to (register M2-3)', async () => {
+    const transfer = transferReturning({
+      '/var/www': [fileEntry('.env', 'l', 5), fileEntry('current', 'l', 0), fileEntry('index.php', '-', 100)],
+    });
+    const linkDate = jest.fn(async (remotePath: string) => (remotePath === '/var/www/.env' ? 900 : null));
+
+    const files = await walkRemoteTree(transfer, '/var/www', undefined, new Set(), linkDate);
+
+    expect(files).toEqual([
+      { remotePath: '/var/www/.env', modifyTimeMs: 900, isLink: true },
+      { remotePath: '/var/www/current', modifyTimeMs: null, isLink: true },
+      { remotePath: '/var/www/index.php', modifyTimeMs: 100 },
+    ]);
+  });
+
   it('treats a missing remote root as an empty tree (nothing to prune)', async () => {
     const transfer = transferReturning({}); // root listing rejects
 
