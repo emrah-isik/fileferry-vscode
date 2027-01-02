@@ -255,6 +255,8 @@ FileFerry uploads to a temporary file first, then renames it to the final path. 
 
 **File permissions (SFTP).** An upload over an existing file keeps that file's permissions: a `640` config file or a `755` script is still `640` or `755` afterwards. A file that did not exist yet is created as `644` (owner can write, everyone can read). **Duplicate** in the Remote Files panel gives the copy the permissions of its source. Use **Change Permissions…** in the panel when a new file needs something else, for example group write. Versions up to 0.16.1 left every file they uploaded over SFTP as `666` (writable by every account on the server); such files keep `666` when they are uploaded again, because the existing mode is kept, so set them once by hand on the server (for example `chmod 644`). Over FTP the server decides the permissions of an uploaded file.
 
+**Symbolic links on the server (SFTP).** When the remote path is a link, for example `.env` pointing to `shared/.env` in a Capistrano or Deployer layout, FileFerry replaces the file the link points to and keeps the link. This goes for every upload, a saved remote file included, and the FileFerry output names the file that was written. A link to a folder and a link whose target does not exist are refused with an error, and the link stays as it is. Delete, rename and move in the Remote Files panel act on the link itself.
+
 ---
 
 ## The Changed Files View

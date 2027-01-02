@@ -45,6 +45,7 @@ const mockMethods = {
   rename: jest.fn(),
   posixRename: jest.fn(),
   stat: jest.fn(),
+  lstat: jest.fn(),
   chmod: jest.fn(),
   client: mockSsh2Client,
 };
@@ -1058,16 +1059,16 @@ describe('SftpService', () => {
     });
 
     it('keeps the mode of the file it replaces', async () => {
-      mockMethods.stat.mockResolvedValue({ mode: 0o100640, modifyTime: 0 });
+      mockMethods.lstat.mockResolvedValue({ mode: 0o100640, modifyTime: 0 });
       await service.uploadFile('/local/a.php', '/var/www/a.php');
-      expect(mockMethods.stat).toHaveBeenCalledWith('/var/www/a.php');
+      expect(mockMethods.lstat).toHaveBeenCalledWith('/var/www/a.php');
       expect(mockMethods.put).toHaveBeenCalledWith(
         '/local/a.php', tempFor('/var/www/a.php'), writtenWithMode(0o640)
       );
     });
 
     it('keeps an execute bit and the special bits of the file it replaces', async () => {
-      mockMethods.stat.mockResolvedValue({ mode: 0o102755, modifyTime: 0 });
+      mockMethods.lstat.mockResolvedValue({ mode: 0o102755, modifyTime: 0 });
       await service.uploadFile('/local/run.sh', '/var/www/run.sh');
       expect(mockMethods.put).toHaveBeenCalledWith(
         '/local/run.sh', tempFor('/var/www/run.sh'), writtenWithMode(0o2755)
@@ -1075,7 +1076,7 @@ describe('SftpService', () => {
     });
 
     it('creates a new file as 644, never world-writable', async () => {
-      mockMethods.stat.mockRejectedValue(enoent());
+      mockMethods.lstat.mockRejectedValue(enoent());
       await service.uploadFile('/local/new.php', '/var/www/new.php');
       expect(mockMethods.put).toHaveBeenCalledWith(
         '/local/new.php', tempFor('/var/www/new.php'), writtenWithMode(0o644)
@@ -1083,7 +1084,7 @@ describe('SftpService', () => {
     });
 
     it('creates a new file with the mode the caller asks for', async () => {
-      mockMethods.stat.mockRejectedValue(enoent());
+      mockMethods.lstat.mockRejectedValue(enoent());
       await service.uploadFile('/local/copy.key', '/var/www/copy.key', { newFileMode: 0o600 });
       expect(mockMethods.put).toHaveBeenCalledWith(
         '/local/copy.key', tempFor('/var/www/copy.key'), writtenWithMode(0o600)
@@ -1091,7 +1092,7 @@ describe('SftpService', () => {
     });
 
     it('prefers the mode of an existing file over the mode the caller asks for', async () => {
-      mockMethods.stat.mockResolvedValue({ mode: 0o100600, modifyTime: 0 });
+      mockMethods.lstat.mockResolvedValue({ mode: 0o100600, modifyTime: 0 });
       await service.uploadFile('/local/a.php', '/var/www/a.php', { newFileMode: 0o644 });
       expect(mockMethods.put).toHaveBeenCalledWith(
         '/local/a.php', tempFor('/var/www/a.php'), writtenWithMode(0o600)
@@ -1099,7 +1100,7 @@ describe('SftpService', () => {
     });
 
     it('falls back to 644 when the existing file cannot be inspected', async () => {
-      mockMethods.stat.mockRejectedValue(Object.assign(new Error('Permission denied'), { code: 'EACCES' }));
+      mockMethods.lstat.mockRejectedValue(Object.assign(new Error('Permission denied'), { code: 'EACCES' }));
       await service.uploadFile('/local/a.php', '/var/www/a.php');
       expect(mockMethods.put).toHaveBeenCalledWith(
         '/local/a.php', tempFor('/var/www/a.php'), writtenWithMode(0o644)
@@ -1107,7 +1108,7 @@ describe('SftpService', () => {
     });
 
     it('keeps the mode on the retry after creating a missing folder', async () => {
-      mockMethods.stat.mockRejectedValue(enoent());
+      mockMethods.lstat.mockRejectedValue(enoent());
       mockMethods.put.mockRejectedValueOnce({ code: 'ERR_BAD_PATH' }).mockResolvedValueOnce(undefined);
       await service.uploadFile('/local/new/a.php', '/var/www/new/a.php');
       expect(mockMethods.put).toHaveBeenNthCalledWith(
@@ -1116,7 +1117,7 @@ describe('SftpService', () => {
     });
 
     it('keeps the mode on the direct overwrite used when the folder refuses new files', async () => {
-      mockMethods.stat.mockResolvedValue({ mode: 0o100664, modifyTime: 0 });
+      mockMethods.lstat.mockResolvedValue({ mode: 0o100664, modifyTime: 0 });
       mockMethods.put
         .mockRejectedValueOnce(Object.assign(new Error('Permission denied'), { code: 'EACCES' }))
         .mockResolvedValueOnce(undefined);
@@ -1124,6 +1125,84 @@ describe('SftpService', () => {
       expect(mockMethods.put).toHaveBeenNthCalledWith(
         2, '/local/a.php', '/var/www/a.php', writtenWithMode(0o664)
       );
+    });
+  });
+
+  // Register B-03: the rename at the end of an upload replaced a link by a
+  // regular file and left the file it pointed to unchanged.
+  describe('uploadFile: target is a symbolic link', () => {
+    const LINK = '/var/www/site/.env';
+    const REAL = '/var/www/shared/.env';
+    const log = jest.fn();
+
+    beforeEach(async () => {
+      mockMethods.connect.mockResolvedValue(undefined);
+      mockMethods.put.mockReset().mockResolvedValue(undefined);
+      mockMethods.posixRename.mockReset().mockResolvedValue(undefined);
+      (statLocalFile as jest.Mock).mockReset();
+      mockMethods.lstat.mockReset().mockImplementation(async (remotePath: string) => (
+        remotePath === LINK ? { mode: 0o120777, isSymbolicLink: true } : { mode: 0o100640, isSymbolicLink: false }
+      ));
+      mockMethods.stat.mockReset().mockResolvedValue({ mode: 0o100640, isDirectory: false });
+      mockMethods.realPath.mockReset().mockResolvedValue(REAL);
+      connectProviderRegistry.set({ log });
+      await service.connect(serverConfig, { password: 'secret' });
+      log.mockClear();
+    });
+
+    afterEach(() => connectProviderRegistry.clear());
+
+    it('replaces the real file, with its mode, and says which one', async () => {
+      await service.uploadFile('/local/.env', LINK);
+      expect(mockMethods.put).toHaveBeenCalledWith(
+        '/local/.env', tempFor(REAL), { writeStreamOptions: { mode: 0o640 } }
+      );
+      expect(mockMethods.posixRename).toHaveBeenCalledWith(tempFor(REAL), REAL);
+      expect(log).toHaveBeenCalledWith(`${LINK} is a link, wrote ${REAL}`);
+    });
+
+    it('overwrites the real file directly when its folder refuses new files', async () => {
+      mockMethods.put.mockRejectedValueOnce(Object.assign(new Error('Permission denied'), { code: 'EACCES' }));
+      await service.uploadFile('/local/.env', LINK);
+      expect(mockMethods.put).toHaveBeenLastCalledWith('/local/.env', REAL, expect.anything());
+      expect(mockMethods.posixRename).not.toHaveBeenCalled();
+    });
+
+    it('writes through the link directly when the server does not resolve it', async () => {
+      mockMethods.realPath.mockResolvedValue(LINK);
+      await service.uploadFile('/local/.env', LINK);
+      expect(mockMethods.put).toHaveBeenCalledTimes(1);
+      expect(mockMethods.put).toHaveBeenCalledWith('/local/.env', LINK, expect.anything());
+      expect(mockMethods.posixRename).not.toHaveBeenCalled();
+    });
+
+    it('refuses a link to a folder', async () => {
+      mockMethods.stat.mockResolvedValue({ mode: 0o040755, isDirectory: true });
+      await expect(service.uploadFile('/local/.env', LINK)).rejects.toThrow(
+        `${LINK} is a link to a folder on the server. Nothing was uploaded.`
+      );
+      expect(mockMethods.put).not.toHaveBeenCalled();
+    });
+
+    it('refuses a broken link and names its target', async () => {
+      mockMethods.stat.mockRejectedValue(Object.assign(new Error('No such file'), { code: 'ENOENT' }));
+      await expect(service.uploadFile('/local/.env', LINK)).rejects.toThrow(
+        `${LINK} is a broken link on the server (it points to ${REAL}). Nothing was uploaded.`
+      );
+      expect(mockMethods.put).not.toHaveBeenCalled();
+    });
+
+    it('uploads nothing when the file behind the link cannot be inspected', async () => {
+      mockMethods.stat.mockRejectedValue(Object.assign(new Error('Permission denied'), { code: 'EACCES' }));
+      await expect(service.uploadFile('/local/.env', LINK)).rejects.toThrow('Permission denied');
+      expect(mockMethods.put).not.toHaveBeenCalled();
+    });
+
+    it('asks the server nothing more for an ordinary file', async () => {
+      await service.uploadFile('/local/a.php', '/var/www/site/a.php');
+      expect(mockMethods.lstat).toHaveBeenCalledTimes(1);
+      expect(mockMethods.stat).not.toHaveBeenCalled();
+      expect(mockMethods.realPath).not.toHaveBeenCalled();
     });
   });
 
