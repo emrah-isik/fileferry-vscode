@@ -25,6 +25,7 @@ const EDITED_CONTENT = Buffer.from('<?php echo "edited";');
 const mockConnection = {
   forServer: jest.fn((_serverId: string): unknown => mockConnection),
   statRemote: jest.fn(),
+  listDirectory: jest.fn(),
   downloadFile: jest.fn(),
   uploadFile: jest.fn(),
 };
@@ -402,6 +403,43 @@ describe('RemoteEditSaveListener', () => {
 
       expect(mockConnection.downloadFile).toHaveBeenCalled();
       expect(vscode.window.showWarningMessage).not.toHaveBeenCalled();
+      expect(mockConnection.uploadFile).toHaveBeenCalled();
+    });
+  });
+
+  describe('link on an FTP server (register B-03)', () => {
+    beforeEach(() => {
+      mockConfigManager.getServerById.mockResolvedValue({ name: 'Production', server: { ...server, type: 'ftp' } });
+      mockConnection.listDirectory.mockResolvedValue([{ name: 'index.php', type: 'l' }]);
+      registry.register(TEMP_PATH, session());
+    });
+
+    it('asks before replacing it, and uploads nothing on Cancel', async () => {
+      await saveCallback(makeDoc());
+      expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(
+        expect.stringContaining('is a link on "Production"'), expect.objectContaining({ modal: true }), 'Replace Link'
+      );
+      expect(mockConnection.uploadFile).not.toHaveBeenCalled();
+    });
+
+    it('uploads after Replace Link', async () => {
+      (vscode.window.showWarningMessage as jest.Mock).mockResolvedValue('Replace Link');
+      await saveCallback(makeDoc());
+      expect(mockConnection.uploadFile).toHaveBeenCalled();
+    });
+
+    it('never asks for a background save: it says that nothing was uploaded', async () => {
+      willSaveCallback({ document: makeDoc(), reason: vscode.TextDocumentSaveReason.AfterDelay });
+      await saveCallback(makeDoc());
+      expect(mockConnection.uploadFile).not.toHaveBeenCalled();
+      expect(vscode.window.showWarningMessage).toHaveBeenCalledTimes(1);
+      expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(expect.stringContaining('NOT uploaded'));
+    });
+
+    it('does not look for links over SFTP', async () => {
+      mockConfigManager.getServerById.mockResolvedValue({ name: 'Production', server });
+      await saveCallback(makeDoc());
+      expect(mockConnection.listDirectory).not.toHaveBeenCalled();
       expect(mockConnection.uploadFile).toHaveBeenCalled();
     });
   });

@@ -490,6 +490,31 @@ describe('UploadConfirmation.confirmOverwriteNewer (file date guard, 36b)', () =
   });
 });
 
+describe('UploadConfirmation.confirmReplaceLinks (register B-03)', () => {
+  let confirmation: UploadConfirmation;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    confirmation = new UploadConfirmation(mockGlobalState as any, mockOutput as any, mockShowPick);
+  });
+
+  it('says why the links are replaced and names them', async () => {
+    pickLabel('Replace links');
+    await expect(confirmation.confirmReplaceLinks('Production', ['.env', 'config.php'])).resolves.toBe(true);
+    expect(shownTitle()).toBe('2 files are links on "Production". FTP cannot write to their targets. Replace the links?');
+    expect(shownItem('Replace links').detail).toContain('.env, config.php');
+  });
+
+  it('asks also when confirmations are suppressed, and Cancel and Escape refuse', async () => {
+    mockGlobalState.get.mockReturnValue(true);
+    pickLabel('Cancel');
+    await expect(confirmation.confirmReplaceLinks('Production', ['.env'])).resolves.toBe(false);
+    expect(shownTitle()).toBe('1 file is a link on "Production". FTP cannot write to its target. Replace the link?');
+    pickLabel(undefined);
+    await expect(confirmation.confirmReplaceLinks('Production', ['.env'])).resolves.toBe(false);
+  });
+});
+
 describe('UploadConfirmation.confirmUploadExcluded (force upload, 36b)', () => {
   let confirmation: UploadConfirmation;
 

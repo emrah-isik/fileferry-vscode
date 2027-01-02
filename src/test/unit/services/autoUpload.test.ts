@@ -100,6 +100,19 @@ describe('autoUploadFile', () => {
     expect(mockHistoryLog).toHaveBeenCalledWith([{ id: 'h-1' }]);
   });
 
+  it('skips a link on an FTP server, without prompting (register B-03)', async () => {
+    (mockConfigManager.getServerById as jest.Mock).mockResolvedValue({ name: 'Production', server: { ...server, type: 'ftp' } });
+    const transfer = { ...sentinelTransfer, listDirectoryDetailed: jest.fn().mockResolvedValue([{ name: 'app.js', type: 'l' }]) };
+    (createTransferService as jest.Mock).mockReturnValue(transfer);
+
+    const outcome = await autoUploadFile('/workspace/dist/app.js', '/workspace', config, deps(), 'watch', { applyGitIgnore: false });
+
+    expect(outcome).toMatchObject({ status: 'skipped', reason: 'remote-link', fileName: 'app.js' });
+    expect(transfer.connect).toHaveBeenCalledWith(expect.anything(), expect.anything(), { interactive: false });
+    expect(mockUpload).not.toHaveBeenCalled();
+    (createTransferService as jest.Mock).mockReturnValue(sentinelTransfer);
+  });
+
   it('returns no-server when the default server is missing', async () => {
     (mockConfigManager.getServerById as jest.Mock).mockResolvedValue(undefined);
     const outcome = await autoUploadFile('/workspace/dist/app.js', '/workspace', config, deps(), 'watch', { applyGitIgnore: false });

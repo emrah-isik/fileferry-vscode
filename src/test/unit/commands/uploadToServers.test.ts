@@ -146,6 +146,25 @@ describe('uploadToServers command', () => {
     );
   });
 
+  it('skips only the FTP server whose link the user keeps (register B-03)', async () => {
+    (mockConfigManager.getConfig as jest.Mock).mockResolvedValue({
+      ...configFixture, servers: { Production: { ...prodServer, type: 'ftp' }, Staging: stagingServer },
+    });
+    (createTransferService as jest.Mock).mockReturnValue({
+      ...sentinelTransfer, listDirectoryDetailed: jest.fn().mockResolvedValue([{ name: 'app.php', type: 'l' }]),
+    });
+    (vscode.window.showQuickPick as jest.Mock)
+      .mockResolvedValueOnce([{ label: 'Production', serverId: 'srv-1' }, { label: 'Staging', serverId: 'srv-2' }])
+      .mockResolvedValueOnce(undefined);
+
+    await uploadToServers(resource, undefined, dependencies());
+
+    expect((vscode.window.showQuickPick as jest.Mock).mock.calls[1][1].title).toContain('link on "Production"');
+    expect(mockUpload).toHaveBeenCalledTimes(1);
+    expect(mockUpload.mock.calls[0][1]).toMatchObject({ host: 'staging.example.com' });
+    (createTransferService as jest.Mock).mockReturnValue(sentinelTransfer);
+  });
+
   it('shows warning when no files are resolved', async () => {
     mockResolve.mockReturnValue({ toUpload: [], toDelete: [] });
     await uploadToServers(resource, undefined, dependencies());

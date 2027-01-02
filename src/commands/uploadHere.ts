@@ -7,6 +7,7 @@ import { ProjectConfigManager } from '../storage/ProjectConfigManager';
 import { ProjectConfig } from '../models/ProjectConfig';
 import { UploadHistoryService } from '../services/UploadHistoryService';
 import { UploadHistoryEntry } from '../models/UploadHistoryEntry';
+import { findLinks, uploadReplacesLinks } from '../services/remoteLinks';
 import { walkLocalTree } from '../services/SyncTreeWalker';
 import { pickLocalDirectory, pickLocalFiles } from './pickLocalDirectory';
 
@@ -175,13 +176,20 @@ async function runUploadBatch(
     return;
   }
 
+  const links = uploadReplacesLinks(match.server.type)
+    ? await findLinks(directory => connection.listDirectory(directory), uploads.map(upload => upload.remotePath))
+    : new Set<string>();
+  const linkNote = links.size > 0
+    ? ` Links on the server that are replaced, because FTP cannot write to their targets: ${[...links].join(', ')}.`
+    : '';
+
   const choice = await vscode.window.showWarningMessage(
     `Upload ${fileCount} ${fileWord} to ${destination} on "${serverName}"?`,
     {
       modal: true,
       detail:
         'This bypasses your path mappings and deploy settings — the files go exactly here, and no deploy hooks run. ' +
-        'Existing remote files with the same names will be overwritten.',
+        `Existing remote files with the same names will be overwritten.${linkNote}`,
     },
     'Upload'
   );

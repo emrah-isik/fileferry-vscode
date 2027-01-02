@@ -257,6 +257,8 @@ FileFerry uploads to a temporary file first, then renames it to the final path. 
 
 **Symbolic links on the server (SFTP).** When the remote path is a link, for example `.env` pointing to `shared/.env` in a Capistrano or Deployer layout, FileFerry replaces the file the link points to and keeps the link. This goes for every upload, a saved remote file included, and the FileFerry output names the file that was written. A link to a folder and a link whose target does not exist are refused with an error, and the link stays as it is. Delete, rename and move in the Remote Files panel act on the link itself.
 
+**Symbolic links over FTP.** FTP has no reliable way to find out where a link points, so an upload replaces the link with a regular file. FileFerry asks before it does, also when you chose *don't ask again*, and **Upload Files Here** names the links in its confirmation. Upload on save, Watch and auto-saved remote files never ask: they skip the file and show a warning. This needs a server that marks links in its folder listings; on others the link is replaced without a question.
+
 ---
 
 ## The Changed Files View

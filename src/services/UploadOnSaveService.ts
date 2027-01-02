@@ -66,6 +66,11 @@ export class UploadOnSaveService {
         vscode.window.showWarningMessage(
           `FileFerry: ${outcome.fileName} is newer on the remote — upload skipped. Use Alt+U to overwrite.`
         );
+      } else if (outcome.reason === 'remote-link') {
+        vscode.window.showWarningMessage(
+          `FileFerry: ${outcome.fileName} is a link on the server, and FTP cannot write to its target. ` +
+          'Upload skipped. Use Alt+U to replace the link.'
+        );
       }
       return;
     }
