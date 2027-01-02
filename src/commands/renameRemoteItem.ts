@@ -5,6 +5,8 @@ import { RemoteOperations } from '../remoteBrowser/serverBoundOperations';
 import { RemoteEditSessionRegistry } from '../services/RemoteEditSessionRegistry';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
 import { validateRemoteEntryName } from '../utils/validation';
+import { ActionApprovals, activeApprovals } from './actionApprovals';
+import { shortened } from '../deployment/approvalText';
 
 export interface RenameRemoteItemDependencies {
   connection: RemoteOperations;
@@ -12,6 +14,7 @@ export interface RenameRemoteItemDependencies {
   registry: RemoteEditSessionRegistry;
   output: vscode.OutputChannel;
   refresh: () => void;
+  protection?: ActionApprovals;
 }
 
 // Renames a file or folder shown in the Remote Files panel (feature 33b).
@@ -76,49 +79,73 @@ export async function renameRemoteItem(
     return;
   }
 
-  // Once the colliding target is deleted, the server no longer matches the
-  // panel — refresh even if the rename itself then fails.
-  let deletedCollidingTarget = false;
+  let targetType: 'd' | '-' | null;
   try {
-    const targetType = await connection.statRemoteType(newPath);
-    if (targetType === 'd') {
-      vscode.window.showErrorMessage(
-        `FileFerry: A folder named "${name}" already exists in ${parentPath} — folders are never overwritten or merged.`
-      );
-      return;
-    }
-    if (targetType !== null) {
-      const choice = await vscode.window.showWarningMessage(
-        `${name} already exists in ${parentPath} on "${serverName}".`,
-        {
-          modal: true,
-          detail: `Overwriting will replace the remote file with "${entry.name}".`,
-        },
-        'Overwrite'
-      );
-      if (choice !== 'Overwrite') {
-        return;
-      }
-      await connection.deleteRemoteFile(newPath);
-      deletedCollidingTarget = true;
-    }
-
-    await connection.rename(oldPath, newPath);
+    targetType = await connection.statRemoteType(newPath);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     vscode.window.showErrorMessage(`FileFerry: Failed to rename ${entry.name} — ${message}`);
-    if (deletedCollidingTarget) {
-      refresh();
-    }
     return;
   }
+  if (targetType === 'd') {
+    vscode.window.showErrorMessage(
+      `FileFerry: A folder named "${name}" already exists in ${parentPath} — folders are never overwritten or merged.`
+    );
+    return;
+  }
+  const overwrites = targetType !== null;
 
-  // Rebind open edit sessions to the new path (C2) — exact match rewrites a
-  // renamed file's own session; the prefix match inside rewriteRemotePath
-  // carries sessions on files INSIDE a renamed folder along with it.
-  const serverId = connection.getCurrentServerId() ?? config.defaultServerId;
-  registry.rewriteRemotePath(serverId, oldPath, newPath);
+  const carryOut = async (): Promise<void> => {
+    // Once the colliding target is deleted, the server no longer matches the
+    // panel — refresh even if the rename itself then fails.
+    let deletedCollidingTarget = false;
+    try {
+      if (overwrites) {
+        await connection.deleteRemoteFile(newPath);
+        deletedCollidingTarget = true;
+      }
+      await connection.rename(oldPath, newPath);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      vscode.window.showErrorMessage(`FileFerry: Failed to rename ${entry.name} — ${message}`);
+      if (deletedCollidingTarget) {
+        refresh();
+      }
+      return;
+    }
 
-  vscode.window.setStatusBarMessage(`$(check) Renamed ${entry.name} → ${name}`, 3000);
-  refresh();
+    // Rebind open edit sessions to the new path (C2) — exact match rewrites a
+    // renamed file's own session; the prefix match inside rewriteRemotePath
+    // carries sessions on files INSIDE a renamed folder along with it.
+    const serverId = connection.getCurrentServerId() ?? config.defaultServerId;
+    registry.rewriteRemotePath(serverId, oldPath, newPath);
+
+    vscode.window.setStatusBarMessage(`$(check) Renamed ${entry.name} → ${name}`, 3000);
+    refresh();
+  };
+
+  const approvals = await activeApprovals(dependencies.protection);
+  if (approvals) {
+    await approvals.runApproved(connection.getCurrentServerId(), {
+      title: 'rename this on the server?',
+      lines: [shortened(oldPath), `to ${shortened(newPath, 57)}`, ...(overwrites ? ['', 'The file with the new name is replaced.'] : [])],
+      refuse: 'Do Not Rename', goAhead: 'Rename',
+      changes: { renames: [[oldPath, newPath]], deletions: overwrites ? [newPath] : [] },
+    }, carryOut);
+    return;
+  }
+  if (overwrites) {
+    const choice = await vscode.window.showWarningMessage(
+      `${name} already exists in ${parentPath} on "${serverName}".`,
+      {
+        modal: true,
+        detail: `Overwriting will replace the remote file with "${entry.name}".`,
+      },
+      'Overwrite'
+    );
+    if (choice !== 'Overwrite') {
+      return;
+    }
+  }
+  await carryOut();
 }

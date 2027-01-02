@@ -100,6 +100,12 @@ function fileLines(server: ServerPlan, limit: number): string[] {
     : [...lines.slice(0, limit), `... and ${lines.length - limit} more, see Review files`];
 }
 
+/** Paths for a question about a Remote Files action: shortened, and counted when there are many. */
+export function pathLines(remotePaths: string[], limit = MAX_FILES): string[] {
+  const lines = remotePaths.map(remotePath => shortened(remotePath));
+  return lines.length <= limit ? lines : [...lines.slice(0, limit), `... and ${lines.length - limit} more`];
+}
+
 export function commandLines(hooks: HookCommand[]): string[] {
   const lines = hooks.map(hook => `${hook.location === 'local' ? 'on this computer' : 'on the server'}: ${shortened(hook.command)}`);
   return lines.length <= MAX_COMMANDS

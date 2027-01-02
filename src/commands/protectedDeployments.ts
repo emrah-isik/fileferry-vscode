@@ -6,7 +6,10 @@ import { PlanError } from '../deployment/deploymentPlan';
 import {
   DeploymentClaims, DeploymentOutcome, deployWithApproval, ProtectedHost, ServerOutcome, ServerRequest,
 } from '../deployment/protectedDeployment';
-import { localCommandsText, visibleText } from '../deployment/approvalText';
+import { destinationText, localCommandsText, shortened, visibleText } from '../deployment/approvalText';
+import { ApprovedAction } from '../deployment/approvedAction';
+import { connectionLabel } from '../deployment/mutationGuard';
+import type { ActionApprovals, ActionQuestion } from './actionApprovals';
 import { ProtectionSetting } from '../deployment/protectionSetting';
 import { toConnectTarget } from '../connectTarget';
 import { UploadHistoryEntry } from '../models/UploadHistoryEntry';
@@ -36,7 +39,7 @@ export interface ProtectedDeploymentsDependencies {
  * lends the core the dialog, the settings and the credentials, and tells the
  * user how it went. Commands decide what to deploy and hand it over.
  */
-export class ProtectedDeployments {
+export class ProtectedDeployments implements ActionApprovals {
   private active = false;
 
   constructor(private readonly dependencies: ProtectedDeploymentsDependencies) {}
@@ -151,6 +154,35 @@ export class ProtectedDeployments {
         (progress, token) => work(message => progress.report({ message }), token)
       ),
     };
+  }
+
+  async runApproved<Result>(
+    serverId: string | null, question: ActionQuestion, action: () => Promise<Result>
+  ): Promise<Result | undefined> {
+    let current: CurrentServer | null;
+    try {
+      const id = serverId ?? (await this.dependencies.configManager.getConfig())?.defaultServerId;
+      current = id ? await this.readServer(id) : null;
+    } catch (error: unknown) {
+      vscode.window.showErrorMessage(`FileFerry: Nothing was done: ${error instanceof Error ? error.message : String(error)}`);
+      return undefined;
+    }
+    if (current === null) {
+      vscode.window.showErrorMessage('FileFerry: Nothing was done: the server is no longer in the settings.');
+      return undefined;
+    }
+    const answer = await this.dependencies.dialog.ask({
+      message: `FileFerry: ${question.title}`,
+      detail: [
+        destinationText(current.destination),
+        `Workspace: ${shortened(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '', 49)}`,
+        '',
+        ...question.lines,
+      ].join('\n'),
+    }, [question.refuse, question.goAhead]);
+    return answer === question.goAhead
+      ? ApprovedAction.run({ ...question.changes, destination: connectionLabel(current.target) }, action)
+      : undefined;
   }
 
   /** The server's copy of a file, for the review. */

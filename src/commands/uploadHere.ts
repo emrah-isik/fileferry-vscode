@@ -10,12 +10,15 @@ import { UploadHistoryEntry } from '../models/UploadHistoryEntry';
 import { findLinks, uploadReplacesLinks } from '../services/remoteLinks';
 import { walkLocalTree } from '../services/SyncTreeWalker';
 import { pickLocalDirectory, pickLocalFiles } from './pickLocalDirectory';
+import { ActionApprovals, activeApprovals } from './actionApprovals';
+import { countOf, pathLines, shortened } from '../deployment/approvalText';
 
 export interface UploadHereDependencies {
   connection: RemoteOperations;
   configManager: ProjectConfigManager;
   output: vscode.OutputChannel;
   refresh: () => void;
+  protection?: ActionApprovals;
 }
 
 // Upload Files Here… / Upload Folder Here… (feature 33f): put local files at
@@ -154,7 +157,7 @@ async function runUploadBatch(
   directorySkeleton: string[],
   dependencies: UploadHereDependencies
 ): Promise<void> {
-  const { connection, configManager, output, refresh } = dependencies;
+  const { connection, configManager, output } = dependencies;
 
   const config = await configManager.getConfig();
   if (!config || !config.defaultServerId) {
@@ -183,6 +186,24 @@ async function runUploadBatch(
     ? ` Links on the server that are replaced, because FTP cannot write to their targets: ${[...links].join(', ')}.`
     : '';
 
+  const carryOut = (): Promise<void> =>
+    uploadAll(uploads, destination, directorySkeleton, config, serverName, dependencies);
+  const approvals = await activeApprovals(dependencies.protection);
+  if (approvals) {
+    await approvals.runApproved(connection.getCurrentServerId(), {
+      title: `upload ${countOf(fileCount, 'file')} into this folder?`,
+      lines: [
+        shortened(destination), '', ...pathLines(uploads.map(upload => upload.remotePath)), '',
+        'Files with these names on the server are replaced.',
+        ...(links.size > 0 ? [`${countOf(links.size, 'link is', 'links are')} replaced by regular files.`] : []),
+        'Your path mappings and deploy hooks are not used.',
+      ],
+      refuse: 'Do Not Upload', goAhead: 'Upload',
+      changes: { uploads: uploads.map(upload => upload.remotePath), folders: directorySkeleton },
+    }, carryOut);
+    return;
+  }
+
   const choice = await vscode.window.showWarningMessage(
     `Upload ${fileCount} ${fileWord} to ${destination} on "${serverName}"?`,
     {
@@ -196,7 +217,19 @@ async function runUploadBatch(
   if (choice !== 'Upload') {
     return;
   }
+  await carryOut();
+}
 
+async function uploadAll(
+  uploads: { localPath: string; remotePath: string }[],
+  destination: string,
+  directorySkeleton: string[],
+  config: ProjectConfig,
+  serverName: string,
+  { connection, output, refresh }: UploadHereDependencies
+): Promise<void> {
+  const fileCount = uploads.length;
+  const fileWord = `file${fileCount === 1 ? '' : 's'}`;
   const failures: { name: string; message: string }[] = [];
   const historyEntries: UploadHistoryEntry[] = [];
   let uploadedCount = 0;

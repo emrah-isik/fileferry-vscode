@@ -148,7 +148,8 @@ export class CommandHarness {
 
   panel() {
     const { connection, configManager, output, registry } = this;
-    return { connection, configManager, output, registry, refresh: () => undefined, getCurrentPath: () => '/www' };
+    const { protection } = this.dependencies();
+    return { connection, configManager, output, registry, protection, refresh: () => undefined, getCurrentPath: () => '/www' };
   }
 
   item(name: string, type: 'd' | '-' = '-'): RemoteFileItem {

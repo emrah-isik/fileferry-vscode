@@ -1,14 +1,17 @@
 import * as vscode from 'vscode';
-import { RemoteFileItem } from '../remoteBrowser/RemoteFileItem';
+import { RemoteEntry, RemoteFileItem } from '../remoteBrowser/RemoteFileItem';
 import { DefaultServerChangedError, RemoteOperations, showBatchStopped } from '../remoteBrowser/serverBoundOperations';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
 import { validateOctalFileMode } from '../utils/validation';
+import { ActionApprovals, activeApprovals } from './actionApprovals';
+import { pathLines } from '../deployment/approvalText';
 
 export interface ChmodRemoteItemDependencies {
   connection: RemoteOperations;
   configManager: ProjectConfigManager;
   output: vscode.OutputChannel;
   refresh: () => void;
+  protection?: ActionApprovals;
 }
 
 // Changes permissions of files and folders shown in the Remote Files panel
@@ -23,7 +26,7 @@ export async function chmodRemoteItem(
   targets: RemoteFileItem[],
   dependencies: ChmodRemoteItemDependencies
 ): Promise<void> {
-  const { connection, configManager, output, refresh } = dependencies;
+  const { connection, configManager, output } = dependencies;
 
   if (targets.length === 0) {
     return;
@@ -70,7 +73,22 @@ export async function chmodRemoteItem(
     return;
   }
 
-  if (!isMultiTarget) {
+  const approvals = await activeApprovals(dependencies.protection);
+  if (approvals) {
+    const remotePaths = entries.map(entry => entry.remotePath);
+    await approvals.runApproved(connection.getCurrentServerId(), {
+      title: `change permissions to ${octal}?`, lines: pathLines(remotePaths),
+      refuse: 'Do Not Change', goAhead: 'Change', changes: { permissions: remotePaths },
+    }, () => changeModes(entries, octal, mode, dependencies));
+    return;
+  }
+  await changeModes(entries, octal, mode, dependencies);
+}
+
+async function changeModes(
+  entries: RemoteEntry[], octal: string, mode: number, { connection, refresh }: ChmodRemoteItemDependencies
+): Promise<void> {
+  if (entries.length === 1) {
     const entry = entries[0];
     try {
       await connection.chmod(entry.remotePath, mode);
