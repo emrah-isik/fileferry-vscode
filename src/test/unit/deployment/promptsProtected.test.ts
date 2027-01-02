@@ -431,6 +431,14 @@ describe('questions per action, protection on', () => {
       expect(harness.asked).toEqual([SAVE, SAVE]);
     });
 
+    it('the consent ends with the tab, also while VS Code still holds the document', async () => {
+      const editor = await harness.openRemote();
+      await editor.save('one');
+      editor.closeTab();
+      await editor.save('two');
+      expect(harness.asked).toEqual([SAVE, SAVE]);
+    });
+
     it('uploads nothing when refused, and asks again at the next save', async () => {
       const editor = await harness.openRemote();
       harness.modalAnswer = buttons => buttons[0];
