@@ -109,12 +109,18 @@ export class PathResolver {
             ? relativeLocal
             : relativeLocal.slice(mappingLocal.length + 1);
 
-        const rootPath = (serverConfig.rootPathOverride?.trim() || serverConfig.rootPath).replace(/\/$/, '');
+        const configuredRoot = serverConfig.rootPathOverride?.trim() || serverConfig.rootPath;
+        const rootPath = configuredRoot.replace(/\/$/, '');
         const mappingRemote = mapping.remotePath.replace(/\/$/, '');
 
-        const remotePath = [rootPath, mappingRemote, relativeToMapping]
+        const joinedPath = [rootPath, mappingRemote, relativeToMapping]
           .filter(Boolean)
           .join('/');
+        // For the root path "/" nothing is left to start the path with. A
+        // relative path would follow the server's working folder (register I-02).
+        const remotePath = configuredRoot.startsWith('/') && !joinedPath.startsWith('/')
+          ? `/${joinedPath}`
+          : joinedPath;
 
         return { localPath, remotePath };
       }
