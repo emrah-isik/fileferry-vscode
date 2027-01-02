@@ -1,0 +1,85 @@
+* { box-sizing: border-box; }
+
+body {
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+  color: var(--vscode-foreground);
+  background: var(--vscode-editor-background);
+  margin: 0;
+  padding: 0;
+}
+
+#app { padding: 20px 24px 96px; }
+
+h1 { font-size: 1.3em; margin: 0 0 8px; }
+h2 { font-size: 1.15em; margin: 24px 0 4px; }
+h3 { font-size: 1em; margin: 16px 0 4px; }
+ul { margin: 0; padding-left: 20px; }
+li { overflow-wrap: anywhere; }
+
+.destination {
+  font-family: var(--vscode-editor-font-family);
+  margin: 0 0 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.changes {
+  border-left: 3px solid var(--vscode-editorWarning-foreground);
+  padding-left: 12px;
+  margin: 12px 0;
+}
+
+table { border-collapse: collapse; width: 100%; }
+td {
+  border-bottom: 1px solid var(--vscode-panel-border);
+  padding: 6px 8px 6px 0;
+  vertical-align: top;
+}
+.action { white-space: nowrap; width: 1%; }
+.delete .action { color: var(--vscode-errorForeground); font-weight: 600; }
+.path { font-family: var(--vscode-editor-font-family); overflow-wrap: anywhere; }
+.local { color: var(--vscode-descriptionForeground); }
+.open { text-align: right; white-space: nowrap; width: 1%; }
+
+.flag {
+  display: inline-block;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 2px;
+  padding: 0 6px;
+  margin: 0 4px 4px 0;
+  overflow-wrap: anywhere;
+}
+
+.commands li { font-family: var(--vscode-editor-font-family); white-space: pre-wrap; }
+
+.actions {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 12px 24px;
+  background: var(--vscode-editor-background);
+  border-top: 1px solid var(--vscode-panel-border);
+}
+.actions p { flex: 1; margin: 0; color: var(--vscode-descriptionForeground); }
+
+.action-btn {
+  padding: 4px 12px;
+  font-size: var(--vscode-font-size);
+  font-family: var(--vscode-font-family);
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  border: none;
+  border-radius: 2px;
+  cursor: pointer;
+}
+.action-btn:hover { background: var(--vscode-button-hoverBackground); }
+.action-btn.secondary {
+  color: var(--vscode-button-secondaryForeground);
+  background: var(--vscode-button-secondaryBackground);
+}
+.action-btn:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }

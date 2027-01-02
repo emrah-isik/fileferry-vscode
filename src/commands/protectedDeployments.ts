@@ -23,7 +23,7 @@ export interface ProtectedDeploymentsDependencies {
   output: vscode.OutputChannel;
   setting: ProtectionSetting;
   dialog: ApprovalDialog;
-  review?: ReviewView & { reveal(): void };
+  review?: ReviewView;
   claims: DeploymentClaims;
 }
 
@@ -55,6 +55,7 @@ export class ProtectedDeployments {
       const message = error instanceof Error ? error.message : String(error);
       vscode.window.showErrorMessage(error instanceof PlanError ? `FileFerry: ${message}` : `FileFerry: Nothing was deployed: ${message}`);
     } finally {
+      this.dependencies.review?.close();
       this.active = false;
     }
   }
@@ -74,6 +75,21 @@ export class ProtectedDeployments {
         (progress, token) => work(message => progress.report({ message }), token)
       ),
     };
+  }
+
+  /** The server's copy of a file, for the review. */
+  async download(serverId: string, remotePath: string): Promise<Buffer> {
+    const current = await this.readServer(serverId);
+    if (!current) {
+      throw new Error('The server is no longer in the settings.');
+    }
+    const connection = createTransferService(current.server.type);
+    await connection.connect(current.target, { password: current.target.password, passphrase: current.target.passphrase });
+    try {
+      return await connection.get(remotePath);
+    } finally {
+      await connection.disconnect();
+    }
   }
 
   private async readServer(serverId: string): Promise<CurrentServer | null> {

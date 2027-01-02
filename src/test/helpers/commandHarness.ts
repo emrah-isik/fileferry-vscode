@@ -40,7 +40,7 @@ export class CommandHarness {
   inputAnswer = 'new-name';
   suppressed = false;
   claims: DeploymentClaims = unsharedClaims;
-  review: (ReviewView & { reveal(): void }) | undefined;
+  review: ReviewView | undefined;
   connection!: RemoteBrowserConnection;
   registry = new RemoteEditSessionRegistry();
   readonly configManager = new ProjectConfigManager();
