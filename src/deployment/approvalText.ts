@@ -107,6 +107,34 @@ export function commandLines(hooks: HookCommand[]): string[] {
     : [...lines.slice(0, MAX_COMMANDS), `... and ${lines.length - MAX_COMMANDS} more, see Review files`];
 }
 
+// Enough for a dialog that does not scroll, with the lines around them.
+const MAX_LOCAL_COMMAND_LINES = 16;
+
+/**
+ * Asks about commands that run on the user's own computer. They are shown in
+ * full as long as there is room: a part that is left out could be the part
+ * that matters. Otherwise the text says so and where to read them.
+ */
+export function localCommandsText(serverName: string, workspace: string, hooks: HookCommand[]): DialogText {
+  const inFull = hooks.map(hook => wrapped(hook.command));
+  const fits = inFull.join('\n').split('\n').length <= MAX_LOCAL_COMMAND_LINES;
+  return {
+    message: `FileFerry: run ${countOf(hooks.length, 'command')} on this computer?`,
+    detail: [
+      `Before the deploy to "${shortened(serverName, 30)}"`,
+      `Workspace: ${shortened(workspace, LINE_LENGTH - 11)}`,
+      '',
+      ...(fits ? inFull : [
+        'CUT OFF HERE. Read them in full in the FileFerry output before you run them.',
+        ...hooks.slice(0, MAX_FILES).map(hook => shortened(hook.command)),
+        ...(hooks.length > MAX_FILES ? [`... and ${hooks.length - MAX_FILES} more`] : []),
+      ]),
+      '',
+      'You are asked about the deploy itself afterwards.',
+    ].join('\n'),
+  };
+}
+
 export interface DialogText {
   message: string;
   detail: string;
