@@ -6,9 +6,11 @@ import { RemoteBrowserConnection } from '../remoteBrowser/RemoteBrowserConnectio
 import { RemoteEditSession, RemoteEditSessionRegistry } from './RemoteEditSessionRegistry';
 import { privateTempDirectory } from './PrivateTempDirectory';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
-import { ProjectConfig } from '../models/ProjectConfig';
+import { ProjectConfig, ProjectServer } from '../models/ProjectConfig';
 import { UploadHistoryService } from './UploadHistoryService';
 import { UploadHistoryEntry } from '../models/UploadHistoryEntry';
+import { shortened, visibleText } from '../deployment/approvalText';
+import { ActionApprovals, activeApprovals, Consent } from '../commands/actionApprovals';
 import { findLinks, uploadReplacesLinks } from './remoteLinks';
 import { BackupService } from './BackupService';
 import { InteractionRequiredError } from '../ssh/connectErrors';
@@ -19,6 +21,13 @@ interface Dependencies {
   connection: RemoteBrowserConnection;
   configManager: ProjectConfigManager;
   output: vscode.OutputChannel;
+  protection?: ActionApprovals;
+}
+
+/** Agent Protection: saves of this file are approved until it is closed. */
+interface SaveConsent extends Consent {
+  serverId: string;
+  remotePath: string;
 }
 
 interface ConflictCheckResult {
@@ -53,6 +62,10 @@ export class RemoteEditSaveListener {
   // cleared) by every save, registered or not, so the map cannot grow.
   private readonly pendingSaveReasons = new Map<string, vscode.TextDocumentSaveReason>();
 
+  // By the editor's own path, like the sessions.
+  private readonly consents = new Map<string, SaveConsent>();
+  private readonly toldToSaveByHand = new Set<string>();
+
   constructor(private readonly dependencies: Dependencies) {}
 
   register(): vscode.Disposable {
@@ -76,6 +89,8 @@ export class RemoteEditSaveListener {
         return;
       }
       this.dependencies.registry.unregister(document.uri.fsPath);
+      this.consents.delete(document.uri.fsPath);
+      this.toldToSaveByHand.delete(document.uri.fsPath);
       if (privateTempDirectory.contains(document.uri.fsPath)) {
         void privateTempDirectory.remove(document.uri.fsPath);
       }
@@ -140,9 +155,6 @@ export class RemoteEditSaveListener {
     keepMark: number
   ): Promise<void> {
     const { configManager, output } = this.dependencies;
-    // Bound to the file's own server: the conflict prompt below can stay open
-    // while the default server changes (register B-01).
-    const connection = this.dependencies.connection.forServer(session.serverId);
 
     const config = await configManager.getConfig();
     if (!config || !config.defaultServerId) {
@@ -183,13 +195,77 @@ export class RemoteEditSaveListener {
       return;
     }
 
+    const approvals = await activeApprovals(this.dependencies.protection);
+    if (!approvals) {
+      await this.carryOutSave(document, session, config, originalServer, fileName, interactive, keepMark);
+      return;
+    }
+    const consent = await this.consentFor(approvals, document, session, fileName, interactive);
+    await consent?.run(() => this.carryOutSave(document, session, config, originalServer, fileName, interactive, keepMark));
+  }
+
+  /**
+   * Agent Protection: opening a remote file is a command and asks nothing, so
+   * it is no consent to change it (register M2-5). The first save asks, and the
+   * answer counts until the file is closed. A background save never asks.
+   */
+  private async consentFor(
+    approvals: ActionApprovals, document: vscode.TextDocument, session: RemoteEditSession, fileName: string, interactive: boolean
+  ): Promise<Consent | undefined> {
+    const filePath = document.uri.fsPath;
+    const known = this.consents.get(filePath);
+    if (known && known.serverId === session.serverId && known.remotePath === session.remotePath && await known.isValid()) {
+      return known;
+    }
+    this.consents.delete(filePath);
+    if (!interactive) {
+      if (!this.toldToSaveByHand.has(filePath)) {
+        this.toldToSaveByHand.add(filePath);
+        vscode.window.showWarningMessage(
+          `FileFerry: ${visibleText(fileName)} was NOT uploaded. Agent Protection asks before the first save: save it by hand to decide. ` +
+          `Your edits are saved locally at ${filePath}.`
+        );
+      }
+      return undefined;
+    }
+    const consent = await approvals.askForConsent(session.serverId, {
+      title: 'save this file on the server?',
+      lines: [
+        shortened(session.remotePath), '',
+        'Until you close it, every later save uploads without asking,',
+        'including changes written by AI agents and other tools.',
+      ],
+      refuse: 'Do Not Upload', goAhead: 'Upload', changes: { uploads: [session.remotePath] },
+    });
+    if (!consent) {
+      vscode.window.showWarningMessage(
+        `FileFerry: ${visibleText(fileName)} was not uploaded. Your edits are saved locally at ${filePath}.`
+      );
+      return undefined;
+    }
+    this.consents.set(filePath, { ...consent, serverId: session.serverId, remotePath: session.remotePath });
+    return consent;
+  }
+
+  private async carryOutSave(
+    document: vscode.TextDocument,
+    session: RemoteEditSession,
+    config: ProjectConfig,
+    { name: serverName, server }: { name: string; server: ProjectServer },
+    fileName: string,
+    interactive: boolean,
+    keepMark: number
+  ): Promise<void> {
+    // Bound to the file's own server: the conflict prompt below can stay open
+    // while the default server changes (register B-01).
+    const connection = this.dependencies.connection.forServer(session.serverId);
     const conflict = await this.checkForConflict(document, session, serverName, fileName, interactive);
     if (conflict.outcome !== 'proceed') {
       await this.logHistory(config, session, serverName, document, 'cancelled');
       return;
     }
 
-    if (uploadReplacesLinks(originalServer.server.type)
+    if (uploadReplacesLinks(server.type)
       && !(await this.mayReplaceLink(document, session, serverName, fileName, interactive))) {
       await this.logHistory(config, session, serverName, document, 'cancelled');
       return;

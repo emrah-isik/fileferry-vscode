@@ -160,20 +160,38 @@ export class CommandHarness {
     return uploadSelected({ resourceUri: vscode.Uri.file(path.join(this.workspace, name)) }, undefined, this.dependencies(), options);
   }
 
+  /** Opens /www/a.php as the Remote Files panel does, and returns what the editor can do with it. */
+  async openRemote(): Promise<{ save(contents: string, reason?: vscode.TextDocumentSaveReason): Promise<void>; close(): void; filePath: string }> {
+    const workspace = vscode.workspace as unknown as Record<string, jest.Mock>;
+    const listeners: Record<string, (argument: unknown) => unknown> = {};
+    for (const event of ['onWillSaveTextDocument', 'onDidSaveTextDocument', 'onDidCloseTextDocument']) {
+      workspace[event].mockImplementation(listener => {
+        listeners[event] = listener;
+        return { dispose: () => undefined };
+      });
+    }
+    const { registry, connection, configManager, output } = this;
+    const { protection } = this.dependencies();
+    new RemoteEditSaveListener({ registry, connection, configManager, output, protection }).register();
+    await connection.listDirectory('/www');
+    workspace.openTextDocument.mockClear();
+    await openRemoteFile(this.item('a.php').entry, connection, registry);
+    const document = await workspace.openTextDocument.mock.results[0].value;
+    return {
+      filePath: document.uri.fsPath,
+      close: () => { listeners.onDidCloseTextDocument(document); },
+      save: async (contents, reason = vscode.TextDocumentSaveReason.Manual) => {
+        fs.writeFileSync(document.uri.fsPath, contents);
+        listeners.onWillSaveTextDocument({ document, reason });
+        await listeners.onDidSaveTextDocument(document);
+      },
+    };
+  }
+
   async saveOpenRemoteFile(beforeSaving: () => void = () => undefined): Promise<void> {
     this.server.add('/www/a.php');
-    let save: (document: unknown) => Promise<void> = async () => undefined;
-    (vscode.workspace.onDidSaveTextDocument as jest.Mock).mockImplementation(listener => {
-      save = listener;
-      return { dispose: () => undefined };
-    });
-    const { registry, connection, configManager, output } = this;
-    new RemoteEditSaveListener({ registry, connection, configManager, output }).register();
-    await connection.listDirectory('/www');
-    await openRemoteFile(this.item('a.php').entry, connection, registry);
-    const document = await (vscode.workspace.openTextDocument as jest.Mock).mock.results[0].value;
-    fs.writeFileSync(document.uri.fsPath, 'edited');
+    const editor = await this.openRemote();
     beforeSaving();
-    await save(document);
+    await editor.save('edited');
   }
 }

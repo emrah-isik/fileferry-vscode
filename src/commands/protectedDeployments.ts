@@ -9,7 +9,8 @@ import {
 import { destinationText, localCommandsText, shortened, visibleText } from '../deployment/approvalText';
 import { ApprovedAction } from '../deployment/approvedAction';
 import { connectionLabel } from '../deployment/mutationGuard';
-import type { ActionApprovals, ActionQuestion } from './actionApprovals';
+import { digestOf } from '../deployment/canonical';
+import type { ActionApprovals, ActionQuestion, Consent } from './actionApprovals';
 import { ProtectionSetting } from '../deployment/protectionSetting';
 import { toConnectTarget } from '../connectTarget';
 import { UploadHistoryEntry } from '../models/UploadHistoryEntry';
@@ -41,8 +42,12 @@ export interface ProtectedDeploymentsDependencies {
  */
 export class ProtectedDeployments implements ActionApprovals {
   private active = false;
+  // How often protection was switched in this window: a consent from before does not count after.
+  private switches = 0;
 
-  constructor(private readonly dependencies: ProtectedDeploymentsDependencies) {}
+  constructor(private readonly dependencies: ProtectedDeploymentsDependencies) {
+    dependencies.setting.onDidChange(() => { this.switches += 1; });
+  }
 
   async isOn(): Promise<boolean> {
     return (await this.dependencies.setting.status({ fresh: true })).on;
@@ -159,6 +164,11 @@ export class ProtectedDeployments implements ActionApprovals {
   async runApproved<Result>(
     serverId: string | null, question: ActionQuestion, action: () => Promise<Result>
   ): Promise<Result | undefined> {
+    const consent = await this.askForConsent(serverId, question);
+    return consent?.run(action);
+  }
+
+  async askForConsent(serverId: string | null, question: ActionQuestion): Promise<Consent | undefined> {
     let current: CurrentServer | null;
     try {
       const id = serverId ?? (await this.dependencies.configManager.getConfig())?.defaultServerId;
@@ -171,18 +181,27 @@ export class ProtectedDeployments implements ActionApprovals {
       vscode.window.showErrorMessage('FileFerry: Nothing was done: the server is no longer in the settings.');
       return undefined;
     }
+    const { destination, target, server } = current;
     const answer = await this.dependencies.dialog.ask({
       message: `FileFerry: ${question.title}`,
       detail: [
-        destinationText(current.destination),
+        destinationText(destination),
         `Workspace: ${shortened(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '', 49)}`,
         '',
         ...question.lines,
       ].join('\n'),
     }, [question.refuse, question.goAhead]);
-    return answer === question.goAhead
-      ? ApprovedAction.run({ ...question.changes, destination: connectionLabel(current.target) }, action)
-      : undefined;
+    if (answer !== question.goAhead) {
+      return undefined;
+    }
+    const { switches } = this;
+    return {
+      isValid: async () => {
+        const now = await this.readServer(server.id).catch(() => null);
+        return switches === this.switches && now !== null && digestOf(now.destination) === digestOf(destination);
+      },
+      run: action => ApprovedAction.run({ ...question.changes, destination: connectionLabel(target) }, action),
+    };
   }
 
   /** The server's copy of a file, for the review. */

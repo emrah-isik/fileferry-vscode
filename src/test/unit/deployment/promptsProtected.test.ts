@@ -413,6 +413,66 @@ describe('questions per action, protection on', () => {
     });
   });
 
+  describe('saving an open remote file', () => {
+    const SAVE = 'modal: Upload';
+    const onServer = (): string => harness.server.nodes.get('/www/a.php')!.contents;
+    beforeEach(() => harness.server.add('/www/a.php'));
+
+    it('asks at the first save, then not until it is closed and opened again', async () => {
+      const editor = await harness.openRemote();
+      await editor.save('one');
+      await editor.save('two');
+      expectAsked([SAVE], ['upload /www/a.php', 'upload /www/a.php']);
+      expect(onServer()).toBe('two');
+      expect(harness.modals[0]).toContain('including changes written by AI agents');
+      editor.close();
+      await (await harness.openRemote()).save('three');
+      expect(harness.asked).toEqual([SAVE, SAVE]);
+    });
+
+    it('uploads nothing when refused, and asks again at the next save', async () => {
+      const editor = await harness.openRemote();
+      harness.modalAnswer = buttons => buttons[0];
+      await editor.save('one');
+      expect(onServer()).toBe('remote');
+      expect(harness.messages[0]).toContain(`saved locally at ${editor.filePath}`);
+      harness.modalAnswer = buttons => buttons[1];
+      await editor.save('two');
+      expect(onServer()).toBe('two');
+    });
+
+    it('never asks for an auto-save: it says once that nothing was uploaded', async () => {
+      const editor = await harness.openRemote();
+      await editor.save('one', vscode.TextDocumentSaveReason.AfterDelay);
+      await editor.save('two', vscode.TextDocumentSaveReason.AfterDelay);
+      expect([harness.asked, onServer(), harness.messages.length]).toEqual([[], 'remote', 1]);
+      expect(harness.messages[0]).toContain('NOT uploaded');
+      await editor.save('three');
+      await editor.save('four', vscode.TextDocumentSaveReason.AfterDelay);
+      expect([harness.asked, onServer()]).toEqual([[SAVE], 'four']);
+    });
+
+    it('asks again when the server goes somewhere else, or protection was switched', async () => {
+      const editor = await harness.openRemote();
+      await editor.save('one');
+      harness.credential = { ...harness.credential, host: 'elsewhere' };
+      await editor.save('two');
+      expect(harness.asked).toEqual([SAVE, SAVE]);
+      await harness.setting.turnOff();
+      await harness.setting.turnOn();
+      await editor.save('three');
+      expect(harness.asked).toEqual([SAVE, SAVE, SAVE]);
+    });
+
+    it('still asks about a change someone else made', async () => {
+      const editor = await harness.openRemote();
+      await editor.save('one');
+      harness.server.add('/www/a.php', 'someone else', 5);
+      await editor.save('two');
+      expect(harness.asked).toEqual([SAVE, 'modal: Overwrite']);
+    });
+  });
+
   describe('reviewing first', () => {
     let shown: string[][];
     let answers: Array<'continue' | 'closed'>;
