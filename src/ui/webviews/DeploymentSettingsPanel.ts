@@ -54,11 +54,21 @@ export class DeploymentSettingsPanel {
   private readonly panel: vscode.WebviewPanel;
   private readonly disposables: vscode.Disposable[] = [];
 
-  static createOrShow(context: vscode.ExtensionContext, dependencies: Dependencies): void {
+  static createOrShow(
+    context: vscode.ExtensionContext,
+    dependencies: Dependencies,
+    options?: { selectServerId?: string }
+  ): void {
     const column = vscode.window.activeTextEditor?.viewColumn ?? vscode.ViewColumn.One;
 
     if (DeploymentSettingsPanel.currentPanel) {
       DeploymentSettingsPanel.currentPanel.panel.reveal(column);
+      if (options?.selectServerId) {
+        // Also for a webview that is still loading and has not asked for its
+        // initial state yet.
+        DeploymentSettingsPanel.currentPanel.initialServerId = options.selectServerId;
+        DeploymentSettingsPanel.currentPanel.panel.webview.postMessage({ command: 'selectServer', id: options.selectServerId });
+      }
       return;
     }
 
@@ -75,13 +85,14 @@ export class DeploymentSettingsPanel {
       }
     );
 
-    DeploymentSettingsPanel.currentPanel = new DeploymentSettingsPanel(panel, context, dependencies);
+    DeploymentSettingsPanel.currentPanel = new DeploymentSettingsPanel(panel, context, dependencies, options?.selectServerId);
   }
 
   private constructor(
     panel: vscode.WebviewPanel,
     context: vscode.ExtensionContext,
-    private readonly dependencies: Dependencies
+    private readonly dependencies: Dependencies,
+    private initialServerId?: string
   ) {
     this.panel = panel;
     this.panel.webview.html = this.buildHtml(context);
@@ -280,7 +291,13 @@ export class DeploymentSettingsPanel {
     // renders them as write-only rows and computes missing-secret indicators
     // by scanning hook commands against this list.
     const secretNames = this.dependencies.hookSecretManager?.listNames() ?? [];
-    this.panel.webview.postMessage({ command: 'init', config, credentials, secretNames });
+    this.panel.webview.postMessage({
+      command: 'init',
+      config,
+      credentials,
+      secretNames,
+      ...(this.initialServerId ? { selectedServerId: this.initialServerId } : {}),
+    });
     await showConfigProblem(this.dependencies.configManager);
   }
 

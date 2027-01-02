@@ -542,13 +542,13 @@ export function activate(context: vscode.ExtensionContext): void {
 
     vscode.commands.registerCommand(
       'fileferry.servers.editServer',
-      withErrorHandling('editServer', async () =>
+      withErrorHandling('editServer', async (item?: { serverId?: string }) =>
         DeploymentSettingsPanel.createOrShow(context, {
           credentialManager,
           configManager,
           credentialsChanged: credentialsChangedEmitter.event,
           hookSecretManager: makeHookSecretManager(context),
-        })
+        }, { selectServerId: item?.serverId })
       )
     ),
 

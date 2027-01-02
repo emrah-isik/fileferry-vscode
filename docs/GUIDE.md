@@ -379,7 +379,7 @@ The first deploy to a host you have never trusted therefore shows the prompt too
 See all configured servers at a glance. The active server shows a filled circle indicator.
 
 - Click a server to switch to it
-- Right-click for options: **Edit Server**, **Test Connection**, **Open SSH Terminal** (a shell on that server, in its root path; see below)
+- Right-click for options: **Edit Server** (opens Deployment Settings on that server), **Test Connection**, **Open SSH Terminal** (a shell on that server, in its root path; see below)
 - Hover a server to see its connection route, `Route: local → jump@bastion:2222 → deploy@target:22` for a jump-host chain, with a hop whose credential was deleted shown as `(missing jump host)`; for an `~/.ssh/config` alias the route shows its resolved `ProxyJump` hops and target
 
 ---
