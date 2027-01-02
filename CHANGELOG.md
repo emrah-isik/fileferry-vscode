@@ -2,6 +2,20 @@
 
 All notable changes to FileFerry will be documented in this file.
 
+## [0.16.4] - 2027-01-02
+
+Two fixes for deploys to servers that use symbolic links and for projects that build before they deploy. Both change what FileFerry does or asks, so read **Changed** before you update.
+
+### Changed
+
+- **Uploads over SFTP write through a symbolic link.** Uploading `.env` to a server where it points to `shared/.env`, as in a Capistrano or Deployer layout, used to replace the link with a regular file and leave the shared file as it was. FileFerry now updates the real file, with its permissions, and keeps the link. This goes for deploys, Sync, upload on save, Watch and saved remote files. **A deploy can now change a file that several sites or releases share.** A broken link and a link to a folder are refused with an error.
+- **Uploads over FTP ask before they replace a link.** FTP has no reliable way to find out where a link points. Upload on save, Watch and auto-saved remote files never ask: they skip the file and show a warning.
+- **Sync runs local pre-deploy hooks before it compares, and asks about them first.** It used to compare first, so what a build created was not uploaded, and with *delete remote extras* the copy on the server could be deleted. **Upload Changed Files (Only If Newer)** does the same, so a file the build refreshes is no longer skipped. Servers with a local pre-deploy hook get one more question in these two commands. A dry run does not run the hook and says so.
+
+### Fixed
+
+- **Sync no longer overwrites a linked file on every run.** A link on the server counted as a missing file, so the local copy was uploaded each time, even over a newer one. Over SFTP it is now compared with the real file. When that file cannot be checked, and always over FTP, it is left alone and named in the FileFerry output.
+
 ## [0.16.3] - 2027-01-02
 
 A reliability release. Two fixes change what is deployed or where it goes, so read **Changed** before you update.

@@ -14,6 +14,7 @@
 - 0.16.2 fixes: an upload to a full disk no longer empties the live file; Remote Files reconnects after the server closed the connection; Set as Default Server works from the context menu
 - 0.16.3: excluded paths match at any depth, like a `.gitignore`; the root path `/` means the top folder of the server; uploading a folder skips excluded files and says how many
 - 0.16.3 fixes: a command in Remote Files stays on the server it was started for, and the panel no longer gets stuck after a quick server switch; cancelling a sync while it compares stops it; a `fileferry.json` with a syntax error is never overwritten; failures on a shared jump host no longer affect other connections
+- 0.16.4: uploads over SFTP write through a symbolic link on the server instead of replacing it, and uploads over FTP ask first; Sync and Upload Changed Files (Only If Newer) run local pre-deploy hooks before they compare
 
 ---
 
