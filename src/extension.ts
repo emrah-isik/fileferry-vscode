@@ -522,6 +522,7 @@ export function activate(context: vscode.ExtensionContext): void {
     });
   const remoteEditSessionRegistry = new RemoteEditSessionRegistry();
   const remoteEditSaveListener = new RemoteEditSaveListener({
+    protection,
     registry: remoteEditSessionRegistry,
     connection: browserConnection,
     configManager,
