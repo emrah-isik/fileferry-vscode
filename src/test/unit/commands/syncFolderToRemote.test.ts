@@ -95,11 +95,12 @@ const dependencies = {
 
 const FOLDER = '/workspace/public/assets';
 
-function planWith(overrides: { toUpload?: any[]; upToDate?: any[]; remoteExtras?: string[] }) {
+function planWith(overrides: { toUpload?: any[]; upToDate?: any[]; remoteExtras?: string[]; skippedLinks?: any[] }) {
   return {
     toUpload: overrides.toUpload ?? [],
     upToDate: overrides.upToDate ?? [],
     remoteExtras: overrides.remoteExtras ?? [],
+    skippedLinks: overrides.skippedLinks ?? [],
   };
 }
 
@@ -135,7 +136,7 @@ describe('syncFolderToRemote', () => {
     expect(mockWalkLocalTree).toHaveBeenCalledWith(FOLDER, expect.any(Set));
     // Remote walk is bounded to the folder's resolved remote subtree root.
     expect(mockWalkRemoteTree).toHaveBeenCalledWith(
-      expect.anything(), '/www/public/assets', expect.anything(), expect.any(Set)
+      expect.anything(), '/www/public/assets', expect.anything(), expect.any(Set), expect.any(Function)
     );
   });
 
@@ -185,8 +186,8 @@ describe('syncFolderToRemote', () => {
 
     expect(mockWalkLocalTree).toHaveBeenCalledWith('/workspace/public/assets', expect.any(Set));
     expect(mockWalkLocalTree).toHaveBeenCalledWith('/workspace/src', expect.any(Set));
-    expect(mockWalkRemoteTree).toHaveBeenCalledWith(expect.anything(), '/www/public/assets', expect.anything(), expect.any(Set));
-    expect(mockWalkRemoteTree).toHaveBeenCalledWith(expect.anything(), '/www/src', expect.anything(), expect.any(Set));
+    expect(mockWalkRemoteTree).toHaveBeenCalledWith(expect.anything(), '/www/public/assets', expect.anything(), expect.any(Set), expect.any(Function));
+    expect(mockWalkRemoteTree).toHaveBeenCalledWith(expect.anything(), '/www/src', expect.anything(), expect.any(Set), expect.any(Function));
   });
 
   it('logs history with the sync trigger', async () => {

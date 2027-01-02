@@ -106,11 +106,13 @@ function planWith(overrides: {
   toUpload?: typeof uploadItem[];
   upToDate?: typeof uploadItem[];
   remoteExtras?: string[];
+  skippedLinks?: typeof uploadItem[];
 }) {
   return {
     toUpload: overrides.toUpload ?? [],
     upToDate: overrides.upToDate ?? [],
     remoteExtras: overrides.remoteExtras ?? [],
+    skippedLinks: overrides.skippedLinks ?? [],
   };
 }
 
@@ -317,6 +319,51 @@ describe('syncToRemote', () => {
     expect(remoteIgnored).toBeInstanceOf(Set);
     expect(remoteIgnored.has('.git')).toBe(true);
     expect(remoteIgnored.has('node_modules')).toBe(true);
+  });
+
+  describe('links on the server (register M2-3)', () => {
+    const askedDate = async (remotePath: string): Promise<number | null> => mockWalkRemoteTree.mock.calls[0][4](remotePath);
+    const transfer = { connect: mockConnect, disconnect: mockDisconnect, statType: jest.fn(), stat: jest.fn() };
+
+    beforeEach(() => {
+      mockReconcile.mockReturnValue(planWith({}));
+      mockWalkLocalTree.mockReturnValue(['/workspace/.env']);
+      mockResolve.mockReturnValue({ localPath: '/workspace/.env', remotePath: '/var/www/.env' });
+      transfer.statType.mockReset().mockResolvedValue('-');
+      transfer.stat.mockReset().mockResolvedValue({ mtime: new Date(900) });
+      mockCreateTransferService.mockReturnValue(transfer);
+    });
+
+    it('takes the date of the real file, and asks only about links that have a local file', async () => {
+      await syncToRemote(dependencies);
+      await expect(askedDate('/var/www/.env')).resolves.toBe(900);
+      await expect(askedDate('/var/www/other')).resolves.toBeNull();
+      expect(transfer.stat).toHaveBeenCalledTimes(1);
+    });
+
+    it('has no date for a broken link, a link to a folder and a link that cannot be read', async () => {
+      await syncToRemote(dependencies);
+      transfer.statType.mockResolvedValueOnce(null).mockResolvedValueOnce('d');
+      await expect(askedDate('/var/www/.env')).resolves.toBeNull();
+      await expect(askedDate('/var/www/.env')).resolves.toBeNull();
+      transfer.stat.mockRejectedValueOnce(new Error('Permission denied'));
+      await expect(askedDate('/var/www/.env')).resolves.toBeNull();
+    });
+
+    it('has no date over FTP, which only reports that of the link', async () => {
+      (mockConfigManager.getServerById as jest.Mock).mockResolvedValueOnce({ name: 'Production', server: { ...server, type: 'ftp' } });
+      await syncToRemote(dependencies);
+      await expect(askedDate('/var/www/.env')).resolves.toBeNull();
+      expect(transfer.stat).not.toHaveBeenCalled();
+    });
+
+    it('names the files it held back, also when nothing else is to be done', async () => {
+      mockReconcile.mockReturnValue(planWith({ skippedLinks: [uploadItem] }));
+      await syncToRemote(dependencies);
+      expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(expect.stringContaining('1 file(s) not uploaded'));
+      expect(dependencies.output.appendLine).toHaveBeenCalledWith(expect.stringContaining('/var/www/a.php'));
+      expect(mockUpload).not.toHaveBeenCalled();
+    });
   });
 
   it('skips a local file that disappears between walk and stat (per-file, no abort)', async () => {

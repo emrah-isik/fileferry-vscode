@@ -12,9 +12,10 @@ function joinRemotePath(directory: string, name: string): string {
 /**
  * Recursively walks the remote tree under `remoteRoot` via
  * {@link TransferService.listDirectoryDetailed}, returning a flat list of every
- * regular file with its modify time. Directories are descended into; symlinks
- * are deliberately skipped so they can never be reported as deletable extras in
- * v1 (safety). A missing root (the listing rejects) yields an empty tree — the
+ * regular file with its modify time. Directories are descended into. Links are
+ * left out, or, with `linkDate`, listed as links with the date it returns
+ * (register M2-3: a link left out looks like a missing file, and the sync then
+ * uploaded over it every time). They are never followed. A missing root (the listing rejects) yields an empty tree — the
  * "remote root not created yet" case, where every local file is simply new.
  *
  * The transfer service must already be connected. Cancellation halts the walk.
@@ -23,7 +24,8 @@ export async function walkRemoteTree(
   transfer: TransferService,
   remoteRoot: string,
   token?: CancellationToken,
-  ignoredDirectoryNames: ReadonlySet<string> = new Set()
+  ignoredDirectoryNames: ReadonlySet<string> = new Set(),
+  linkDate?: (remotePath: string) => Promise<number | null>
 ): Promise<RemoteFileEntry[]> {
   const files: RemoteFileEntry[] = [];
 
@@ -54,8 +56,9 @@ export async function walkRemoteTree(
         await descend(childPath);
       } else if (entry.type === '-') {
         files.push({ remotePath: childPath, modifyTimeMs: entry.modifyTime });
+      } else if (linkDate) {
+        files.push({ remotePath: childPath, modifyTimeMs: await linkDate(childPath), isLink: true });
       }
-      // entry.type === 'l' (symlink): not collected — never a deletable extra (v1)
     }
   }
 

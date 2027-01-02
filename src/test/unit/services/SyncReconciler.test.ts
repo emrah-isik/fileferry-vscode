@@ -108,4 +108,24 @@ describe('SyncReconciler.reconcile', () => {
       remotePath: '/var/www/a.php',
     });
   });
+
+  describe('links on the server (register M2-3)', () => {
+    const local = { localPath: '/w/.env', remotePath: '/r/.env', modifyTimeMs: 500 };
+    const link = (modifyTimeMs: number | null) => ({ remotePath: '/r/.env', modifyTimeMs, isLink: true });
+
+    it('compares with the date of the real file', () => {
+      expect(reconcile([local], [link(900)])).toMatchObject({ toUpload: [], upToDate: [{ remotePath: '/r/.env' }], skippedLinks: [] });
+      expect(reconcile([local], [link(100)])).toMatchObject({ toUpload: [{ remotePath: '/r/.env' }], skippedLinks: [] });
+    });
+
+    it('holds the file back when that date is unknown', () => {
+      expect(reconcile([local], [link(null)])).toEqual({
+        toUpload: [], upToDate: [], remoteExtras: [], skippedLinks: [{ localPath: '/w/.env', remotePath: '/r/.env' }],
+      });
+    });
+
+    it('never offers a link for deletion', () => {
+      expect(reconcile([], [link(100), link(null)]).remoteExtras).toEqual([]);
+    });
+  });
 });

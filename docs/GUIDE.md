@@ -312,7 +312,7 @@ Deleting remote extras is **off by default** and asked per run. When you opt in:
 4. Files matching `excludedPaths` are never pruned.
 5. With **Back up before sync deletes** (a Project Settings toggle, on by default), each to-be-deleted file is downloaded to `.vscode/fileferry-backups/` first.
 
-`.git` and `node_modules` are always skipped in both directions. Sync transfers appear in Upload History under the **Sync** source. Symlinks are neither synced nor pruned.
+`.git` and `node_modules` are always skipped in both directions. Sync transfers appear in Upload History under the **Sync** source. Local symlinks are not synced. A link on the server is never deleted. Where a local file has the path of such a link, Sync over SFTP compares it with the real file and writes that one when the local file is newer; if the real file cannot be checked, and always over FTP, the file is left out and named in the FileFerry output. Links to folders are not followed.
 
 ---
 
