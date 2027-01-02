@@ -180,7 +180,7 @@ The only prompts are per item, and Esc always skips: a credential without a `pas
 - Modify or delete `sftp.json`. The old extension keeps working while you switch; the report reminds you the plaintext passwords are still in that file until you remove them.
 - Touch existing servers. The import is additive: an entry with the same host, port, username, and remote path as a configured server is skipped, names that are taken get a suffix, and the default server is only set when the project has none.
 
-**Ignore patterns** are translated where both sides mean the same thing: plain names (`node_modules`, `.git`), simple globs (`*.log`), and paths (`build/tmp`, prefixed with the entry's `context`). Negations (`!keep.log`), anchored patterns (`/build`), and directory-only rules (`dist/`) have no excluded-paths equivalent, so they are listed by name in the report instead of being guessed at. An `ignoreFile` is read once and inlined; later edits to that file do not carry over.
+**Ignore patterns** are translated where both sides mean the same thing: plain names (`node_modules`, `.git`), simple globs (`*.log`), and paths (`build/tmp`, prefixed with the entry's `context`). Negations (`!keep.log`), anchored patterns (`/build`), and directory-only rules (`dist/`) are not translated; they are listed by name in the report instead of being guessed at. An `ignoreFile` is read once and inlined; later edits to that file do not carry over.
 
 **Not carried over** (listed per server in the report): `syncOption`, `concurrency`, `connectTimeout`, `downloadOnOpen`, `useTempFile` / `openSsh`, `limitOpenFilesOnRemote`, `remoteExplorer`, `algorithms`, `sshCustomParams`, `remote`, `sshConfigPath` (FileFerry's *Use SSH config* flag reads `~/.ssh/config` itself), and `passive`.
 
@@ -601,7 +601,14 @@ node_modules, *.log, .env, .git, vendor
 
 ### Ignore Patterns
 
-Similar to `.gitignore`, these patterns prevent matching files from being deployed. If you upload a single file that matches one, a Quick Pick asks whether to upload it anyway (Enter uploads, Escape cancels). When you upload a folder or several files, the excluded ones are skipped and the rest is uploaded; the confirmation says how many. Upload to Servers skips them per server and names them in the FileFerry output, and Sync skips excluded files silently.
+These patterns prevent matching files from being deployed. They work like a `.gitignore` at the workspace root:
+
+- A name without a slash (`vendor`, `*.log`, `.env`) matches a file or folder of that name at any depth, so `vendor` also covers `api/vendor`.
+- A pattern with a slash (`build/tmp`, `/build`) is relative to the workspace root. Use `/build` to exclude only the top folder and keep `src/build`.
+- A matching folder covers everything in it.
+- Negations (`!keep.log`) are not supported.
+
+If you upload a single file that matches one, a Quick Pick asks whether to upload it anyway (Enter uploads, Escape cancels). When you upload a folder or several files, the excluded ones are skipped and the rest is uploaded; the confirmation says how many. Upload to Servers skips them per server and names them in the FileFerry output, and Sync skips excluded files silently.
 
 ---
 
@@ -654,7 +661,7 @@ If no mappings are configured, all files map directly to the server root path. A
 
 ### Excluded Paths Reference
 
-Comma-separated glob patterns set in the Mappings tab. Files matching these patterns are skipped during folder uploads, Upload to Servers and Sync; a single-file Upload asks whether to upload the file anyway. Use this for files that should never be deployed: `node_modules, *.log, .env`.
+Comma-separated glob patterns set in the Mappings tab. Files matching these patterns are skipped during folder uploads, Upload to Servers and Sync; a single-file Upload asks whether to upload the file anyway. Use this for files that should never be deployed: `node_modules, *.log, .env`. See [Ignore Patterns](#ignore-patterns) for how they match.
 
 ---
 

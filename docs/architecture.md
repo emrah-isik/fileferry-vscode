@@ -88,7 +88,7 @@ Both `uploadSelected` and `uploadToServers` are hidden from the Command Palette 
 **Algorithm**:
 
 1. Convert the local absolute path to a workspace-relative path.
-2. Check exclusion patterns using `minimatch`. If any pattern matches, throw `ExcludedPathError`.
+2. Check the exclusion patterns (`isExcludedPath` in `src/path/excludedPathMatcher.ts`): `.gitignore` rules at the workspace root, tested against the path and each of its parent folders. If any pattern matches, throw `FileExcludedError`. Use `resolveDeployable()` for a selection of several files: it returns the excluded ones in a list instead.
 3. Find the mapping with the longest `localPath` prefix that matches the relative path. More-specific mappings win over catch-all `/` mappings.
 4. Combine: `server.rootPath` + `mapping.remotePath` + path suffix after the mapping prefix.
 
