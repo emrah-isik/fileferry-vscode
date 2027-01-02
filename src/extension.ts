@@ -17,6 +17,7 @@ import { WithheldSecretWarning } from './ui/withheldSecretWarning';
 import { StatusBarItem } from './ui/StatusBarItem';
 import { DeploymentSettingsPanel } from './ui/webviews/DeploymentSettingsPanel';
 import { ProjectSettingsPanel } from './ui/webviews/ProjectSettingsPanel';
+import { DeploymentReviewPanel } from './ui/webviews/DeploymentReviewPanel';
 import { UploadHistoryPanel } from './ui/webviews/UploadHistoryPanel';
 import { SshCredentialPanel } from './ui/webviews/SshCredentialPanel';
 import { RemoteBrowserConnection } from './remoteBrowser/RemoteBrowserConnection';
@@ -221,9 +222,13 @@ export function activate(context: vscode.ExtensionContext): void {
     mutationGuardRegistry.set(protectionGuard(protectionSetting));
     context.subscriptions.push({ dispose: () => mutationGuardRegistry.clear() });
   }
-  const protection = protectionSetting && new ProtectedDeployments({
+  const protection: ProtectedDeployments | undefined = protectionSetting && new ProtectedDeployments({
     context, configManager, credentialManager, output, setting: protectionSetting,
-    dialog: vscodeApprovalDialog, claims: new SharedClaims(workspaceFolder!),
+    dialog: vscodeApprovalDialog,
+    review: new DeploymentReviewPanel(
+      context.extensionUri, (server, remotePath) => protection!.download(server.serverId, remotePath)
+    ),
+    claims: new SharedClaims(workspaceFolder!),
   });
 
   context.subscriptions.push(

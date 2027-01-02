@@ -1,5 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import * as vscode from 'vscode';
+import { uploadSelected } from '../../../commands/uploadSelected';
 import { CommandHarness } from '../../helpers/commandHarness';
 import { SharedClaims } from '../../../deployment/sharedClaims';
 
@@ -129,6 +131,68 @@ describe('questions per action, protection on', () => {
       harness.local('a.php');
       await harness.upload('a.php');
       expectAsked([], []);
+    });
+  });
+
+  describe('reviewing first', () => {
+    let shown: string[][];
+    let answers: Array<'continue' | 'closed'>;
+    let close: jest.Mock;
+
+    beforeEach(() => {
+      shown = [];
+      answers = [];
+      close = jest.fn();
+      harness.review = {
+        show: async (_plan, changes) => { shown.push(changes); return answers.shift() ?? 'continue'; }, reveal: jest.fn(), close,
+      };
+      harness.local('a.php');
+      harness.modalAnswer = buttons => (shown.length === 0 ? buttons[0] : buttons[1]);
+    });
+
+    it('leads back to the dialog, which alone approves', async () => {
+      await harness.upload('a.php');
+      expectAsked(['modal: Review files', DEPLOY], ['upload /www/a.php']);
+      expect(shown).toEqual([[]]);
+      expect(close).toHaveBeenCalled();
+    });
+
+    it('closing it cancels the deploy', async () => {
+      answers = ['closed'];
+      await harness.upload('a.php');
+      expectAsked(['modal: Review files'], []);
+    });
+
+    it('shows what changed meanwhile before it asks again', async () => {
+      const show = harness.review!.show;
+      harness.review!.show = async (plan, changes, settings) => {
+        if (shown.length === 0) {
+          harness.local('a.php', 'edited during the review');
+          harness.server.add('/www/a.php');
+        }
+        return show(plan, changes, settings);
+      };
+      await harness.upload('a.php');
+      expect(shown).toEqual([[], ['/www/a.php has other contents']]);
+      expectAsked(['modal: Review files', DEPLOY], ['upload /www/a.php']);
+      expect(harness.server.nodes.get('/www/a.php')!.contents).toBe('edited during the review');
+    });
+
+    it('a second deploy brings the first one to the front instead of asking', async () => {
+      let goOn: () => void = () => undefined;
+      harness.review!.show = () => new Promise(resolve => { shown.push([]); goOn = () => resolve('continue'); });
+      const dependencies = harness.dependencies();
+      const upload = () => uploadSelected({ resourceUri: vscode.Uri.file(path.join(harness.workspace, 'a.php')) }, undefined, dependencies);
+      const first = upload();
+      while (shown.length === 0) {
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      await upload();
+      expect(harness.review!.reveal).toHaveBeenCalledTimes(1);
+      expect(harness.asked).toEqual(['modal: Review files']);
+      goOn();
+      await first;
+      expectAsked(['modal: Review files', DEPLOY], ['upload /www/a.php']);
     });
   });
 

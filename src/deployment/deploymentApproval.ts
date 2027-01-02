@@ -20,7 +20,10 @@ export interface ApprovalDialog {
 /** Shows everything the dialog has no room for. It cannot approve. */
 export interface ReviewView {
   /** Resolves when the user goes on or closes it. `changes`: what is different from the plan shown before. */
-  show(plan: DeploymentPlan, changes: string[]): Promise<'continue' | 'closed'>;
+  show(plan: DeploymentPlan, changes: string[], changedSettings: Record<string, string[]>): Promise<'continue' | 'closed'>;
+  /** Brings it to the front when it is open. */
+  reveal(): void;
+  close(): void;
 }
 
 export type ApprovalAnswer = { approved: true; plan: DeploymentPlan } | { approved: false };
@@ -112,7 +115,7 @@ export async function askForApproval(request: ApprovalRequest): Promise<Approval
 
     let changes: string[] = [];
     do {
-      if (await review.show(plan, changes) === 'closed') {
+      if (await review.show(plan, changes, request.changedSettings) === 'closed') {
         return { approved: false };
       }
       const renewed = await request.planAgain();
