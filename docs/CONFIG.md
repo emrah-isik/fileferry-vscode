@@ -161,7 +161,7 @@ FileFerry masks values it resolved itself (`••••` in the output channel)
 
 **Build artifacts won't deploy via a git-changed upload.** A local `npm run build` in `preDeploy` does **not** add files to an *Upload Changed Files* deploy. The changed set is resolved before the hook runs, and it's read from git state, which is `.gitignore`-respecting, so build output in `dist/` (usually git-ignored) never appears in it regardless. To deploy generated files, use **Sync to Remote** or the **Watch** feature (an explicit glob allowlist that uploads git-ignored files).
 
-**Sync to Remote runs local `preDeploy` hooks before it compares.** It asks about them first, runs them, and then decides what to upload and delete, so files that a local build creates are part of that sync.
+**Sync to Remote runs local `preDeploy` hooks before it compares.** It asks about them first, runs them, and then decides what to upload and delete, so files that a local build creates are part of that sync. **Upload Changed Files (Only If Newer)** does the same, so a file the build refreshes is not skipped as up to date.
 
 **Duplication across servers.** Hooks are per-server, so a local build identical across dev/staging/prod must be repeated in each server's config (and kept in sync). Project-level shared hooks are a planned future addition.
 
