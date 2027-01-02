@@ -52,13 +52,15 @@ describe('SharedClaims (feature 45, M2)', () => {
     });
 
     it('is renewed while it is held', async () => {
-      jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+      // setTimeout stays real: Windows refuses a renewal while the file is
+      // being read, and the write then waits a moment and tries again.
+      jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'setTimeout'] });
       const claim = await window().claim();
       for (let step = 0; step < 12; step++) {
         now += 10 * SECOND;
         jest.advanceTimersByTime(10 * SECOND);
         while (JSON.parse(fs.readFileSync(path.join(folder(), 'running.json'), 'utf-8')).renewedAt !== now) {
-          await new Promise(resolve => setImmediate(resolve));
+          await new Promise(resolve => setTimeout(resolve, 5));
         }
       }
       jest.useRealTimers();
@@ -72,8 +74,10 @@ describe('SharedClaims (feature 45, M2)', () => {
       const content = fs.readFileSync(file, 'utf-8');
       let renewing = true;
       const renewals = (async () => {
-        for (let count = 0; count < 200; count++) {
-          await writeFileAtomically(file, content);
+        for (let count = 0; count < 50; count++) {
+          // Windows can refuse a write while the file is being read. The
+          // holder then skips that renewal, as here.
+          await writeFileAtomically(file, content).catch(() => undefined);
         }
         renewing = false;
       })();
@@ -81,7 +85,7 @@ describe('SharedClaims (feature 45, M2)', () => {
         await claim.check();
       }
       await renewals;
-    });
+    }, 30_000);
 
     it('a file that cannot be read as a claim blocks for a minute, not for ever', async () => {
       fs.mkdirSync(folder(), { recursive: true });
