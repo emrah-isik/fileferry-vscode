@@ -86,6 +86,7 @@ export class FileWatcherService {
   private isAlwaysExcluded(fsPath: string): boolean {
     return (
       fsPath.includes('.fileferry-backups') ||
+      /[/\\]\.vscode[/\\]fileferry-(backups|deployments)[/\\]/i.test(fsPath) ||
       /[/\\]\.vscode[/\\]fileferry[^/\\]*\.json/i.test(fsPath)
     );
   }

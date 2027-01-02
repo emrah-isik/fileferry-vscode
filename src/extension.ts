@@ -68,7 +68,7 @@ import { Client as Ssh2Client } from 'ssh2';
 import { ProtectionSetting } from './deployment/protectionSetting';
 import { protectionGuard } from './deployment/approvedAction';
 import { mutationGuardRegistry } from './deployment/mutationGuard';
-import { unsharedClaims } from './deployment/protectedDeployment';
+import { SharedClaims } from './deployment/sharedClaims';
 import { vscodeProtectionStorage } from './storage/vscodeProtectionStorage';
 import { vscodeApprovalDialog } from './ui/vscodeApprovalDialog';
 import { ProtectedDeployments } from './commands/protectedDeployments';
@@ -223,7 +223,7 @@ export function activate(context: vscode.ExtensionContext): void {
   }
   const protection = protectionSetting && new ProtectedDeployments({
     context, configManager, credentialManager, output, setting: protectionSetting,
-    dialog: vscodeApprovalDialog, claimsFor: () => unsharedClaims,
+    dialog: vscodeApprovalDialog, claims: new SharedClaims(workspaceFolder!),
   });
 
   context.subscriptions.push(

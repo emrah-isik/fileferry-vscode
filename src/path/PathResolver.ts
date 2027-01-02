@@ -37,6 +37,7 @@ const FILEFERRY_ARTIFACTS: readonly string[] = [
   '.vscode/fileferry.json',
   '.vscode/fileferry-history.jsonl',
   '.vscode/fileferry-backups',
+  '.vscode/fileferry-deployments',
 ];
 
 function isFileFerryArtifact(relativeLocal: string): boolean {
