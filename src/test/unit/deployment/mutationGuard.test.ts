@@ -51,6 +51,7 @@ describe('mutation guard (feature 45, M2)', () => {
     await connection.resolveRemotePath('.');
     await connection.statType('/www');
     await connection.stat('/www/a.php');
+    await connection.inspectTargets(['/www/a.php']);
     await connection.exists('/www/a.php');
     await connection.disconnect();
     expect(connection.connected).toBe(false);

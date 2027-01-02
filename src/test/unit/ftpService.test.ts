@@ -707,4 +707,39 @@ describe('FtpService', () => {
       await expect(fresh.chmod('/var/www/index.php', 0o644)).rejects.toThrow('Not connected');
     });
   });
+
+  describe('inspectTargets (feature 45, M2)', () => {
+    const entry = (name: string, kind: '-' | 'd' | 'l', size = 3) => ({
+      name, size, modifiedAt: new Date(5000), isDirectory: kind === 'd', isSymbolicLink: kind === 'l', isFile: kind === '-',
+      type: kind === 'd' ? 2 : kind === 'l' ? 3 : 1,
+    });
+    const folders: Record<string, unknown[]> = {
+      '/': [entry('www', 'd')], '/www': [entry('a.php', '-'), entry('env', 'l'), entry('sub', 'd'), entry('locked', 'd')],
+    };
+
+    beforeEach(async () => {
+      mockClient.access.mockResolvedValue(undefined);
+      mockClient.list.mockImplementation(async (directory: string) => {
+        if (!folders[directory]) {
+          throw new Error('550 Failed to change directory.');
+        }
+        return folders[directory];
+      });
+      await service.connect({ type: 'ftp', host: 'h', port: 21, username: 'u', authMethod: 'password' }, { password: 'p' });
+    });
+
+    it('lists each folder once', async () => {
+      const targets = await service.inspectTargets(['/www/a.php', '/www/env', '/www/sub', '/www/none']);
+      expect([...targets.values()]).toEqual([
+        { kind: 'file', size: 3, modifyTimeMs: 5000, isLink: false }, { kind: 'file', size: 3, modifyTimeMs: 5000, isLink: true },
+        { kind: 'folder' }, { kind: 'missing' },
+      ]);
+      expect(mockClient.list).toHaveBeenCalledTimes(1);
+    });
+
+    it('takes a folder its parent does not list for missing, and one it does list for unreadable', async () => {
+      await expect(service.inspectTargets(['/www/no/such/a.php'])).resolves.toEqual(new Map([['/www/no/such/a.php', { kind: 'missing' }]]));
+      await expect(service.inspectTargets(['/www/locked/a.php'])).rejects.toThrow('550');
+    });
+  });
 });

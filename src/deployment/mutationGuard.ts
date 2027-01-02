@@ -28,6 +28,7 @@ const MEMBERS: Record<ConnectionMember, 'harmless' | MutationOf> = {
   resolveRemotePath: 'harmless',
   statType: 'harmless',
   stat: 'harmless',
+  inspectTargets: 'harmless',
   exists: 'harmless',
   uploadFile: (_localPath: string, remotePath: string) => ({ operation: 'upload', remotePaths: [remotePath] }),
   deleteFile: (remotePath: string) => ({ operation: 'delete', remotePaths: [remotePath] }),

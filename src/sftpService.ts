@@ -22,7 +22,7 @@ import { DEFAULT_ALGORITHMS } from './ssh/defaultAlgorithms';
 import { chainConnect, ChainConnectResult } from './ssh/chainConnect';
 import { reportRouteNotices, resolveRoute } from './ssh/routeResolution';
 import type { ResolverDeps } from './ssh/SshConfigResolver';
-import { TransferService, RemoteCommandResult, RemoteCommandRunner, FileEntry, UploadFileOptions } from './transferService';
+import { TransferService, RemoteCommandResult, RemoteCommandRunner, RemoteTarget, FileEntry, UploadFileOptions } from './transferService';
 
 // Mode of a file an upload creates when the caller names none: readable by
 // all, writable by its owner only.
@@ -644,6 +644,46 @@ export class SftpService implements TransferService, RemoteCommandRunner {
       }
       throw err;
     }
+  }
+
+  async inspectTargets(remotePaths: string[]): Promise<Map<string, RemoteTarget>> {
+    if (!this.client) {
+      throw new Error('Not connected. Call connect() before inspecting files.');
+    }
+    const client = this.client;
+    const targets = new Map<string, RemoteTarget>();
+    for (const remotePath of remotePaths) {
+      targets.set(remotePath, await this.inspectTarget(client as SftpClientWithLstat, remotePath));
+    }
+    return targets;
+  }
+
+  private async inspectTarget(client: SftpClientWithLstat, remotePath: string): Promise<RemoteTarget> {
+    const orMissing = (error: unknown): null => {
+      if ((error as { code?: string | number }).code === 'ENOENT') {
+        return null;
+      }
+      throw error;
+    };
+    const entry = await client.lstat(remotePath).catch(orMissing);
+    if (entry === null) {
+      return { kind: 'missing' };
+    }
+    const file = entry.isSymbolicLink ? await client.stat(remotePath).catch(orMissing) : entry;
+    if (file === null) {
+      return { kind: 'unusable', reason: 'is a broken link on the server' };
+    }
+    if (file.isDirectory) {
+      return entry.isSymbolicLink ? { kind: 'unusable', reason: 'is a link to a folder on the server' } : { kind: 'folder' };
+    }
+    const realPath = entry.isSymbolicLink ? await client.realPath(remotePath) : '';
+    return {
+      kind: 'file',
+      size: file.size,
+      modifyTimeMs: file.modifyTime,
+      isLink: entry.isSymbolicLink,
+      ...(realPath !== '' && realPath !== remotePath ? { realPath } : {}),
+    };
   }
 
   async mkdir(remotePath: string, recursive: boolean = false): Promise<void> {

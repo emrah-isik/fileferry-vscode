@@ -12,6 +12,21 @@ export interface FileEntry {
   mode?: string;
 }
 
+/** What a path on the server is, for the plan of a protected deployment. */
+export type RemoteTarget =
+  | { kind: 'missing' }
+  | { kind: 'folder' }
+  | {
+    kind: 'file';
+    size: number;
+    modifyTimeMs: number;
+    isLink: boolean;
+    /** The file behind the link, where the server resolves it (SFTP). */
+    realPath?: string;
+  }
+  /** Something nothing can be uploaded to, with the reason for the user. */
+  | { kind: 'unusable'; reason: string };
+
 export interface UploadFileOptions {
   newFileMode?: number;
 }
@@ -68,6 +83,11 @@ export interface TransferService {
   resolveRemotePath(remotePath: string): Promise<string>;
   statType(remotePath: string): Promise<'d' | '-' | null>;
   stat(remotePath: string): Promise<{ mtime: Date } | null>;
+  /**
+   * What stands at each path now. Unlike `stat`, it throws when that cannot be
+   * told: "could not look" must never be taken for "a new file".
+   */
+  inspectTargets(remotePaths: string[]): Promise<Map<string, RemoteTarget>>;
   mkdir(remotePath: string, recursive?: boolean): Promise<void>;
   exists(remotePath: string): Promise<boolean>;
   deleteFile(remotePath: string): Promise<void>;
