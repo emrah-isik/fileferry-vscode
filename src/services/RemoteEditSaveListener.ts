@@ -9,6 +9,7 @@ import { ProjectConfigManager } from '../storage/ProjectConfigManager';
 import { ProjectConfig } from '../models/ProjectConfig';
 import { UploadHistoryService } from './UploadHistoryService';
 import { UploadHistoryEntry } from '../models/UploadHistoryEntry';
+import { findLinks, uploadReplacesLinks } from './remoteLinks';
 import { BackupService } from './BackupService';
 import { InteractionRequiredError } from '../ssh/connectErrors';
 import { showVerificationRequiredWarning } from '../ui/verificationRequiredWarning';
@@ -188,6 +189,12 @@ export class RemoteEditSaveListener {
       return;
     }
 
+    if (uploadReplacesLinks(originalServer.server.type)
+      && !(await this.mayReplaceLink(document, session, serverName, fileName, interactive))) {
+      await this.logHistory(config, session, serverName, document, 'cancelled');
+      return;
+    }
+
     if (config.backupBeforeOverwrite && conflict.remoteExists) {
       // A failure here propagates and aborts the upload: overwriting after
       // silently skipping the promised backup would defeat the setting.
@@ -219,6 +226,42 @@ export class RemoteEditSaveListener {
     await this.refreshSessionBaseline(document, session);
     vscode.window.setStatusBarMessage(`$(check) Uploaded ${fileName} → ${serverName}`, 3000);
     await this.logHistory(config, session, serverName, document, 'success');
+  }
+
+  // FTP only (register B-03). True when the target is no link, or the user
+  // agrees to lose it. A background save never asks.
+  private async mayReplaceLink(
+    document: vscode.TextDocument,
+    session: RemoteEditSession,
+    serverName: string,
+    fileName: string,
+    interactive: boolean
+  ): Promise<boolean> {
+    const connection = this.dependencies.connection.forServer(session.serverId);
+    const links = await findLinks(
+      directory => connection.listDirectory(directory, { interactive }),
+      [session.remotePath]
+    );
+    if (links.size === 0) {
+      return true;
+    }
+    const explanation = `${fileName} is a link on "${serverName}", and FTP cannot write to its target.`;
+    if (!interactive) {
+      vscode.window.showWarningMessage(
+        `FileFerry: ${explanation} It was NOT uploaded. Save it by hand to decide. ` +
+        `Your edits are saved locally at ${document.uri.fsPath}.`
+      );
+      return false;
+    }
+    const choice = await vscode.window.showWarningMessage(
+      explanation,
+      {
+        modal: true,
+        detail: `Uploading replaces the link with a regular file. Your edits are saved locally at ${document.uri.fsPath}.`,
+      },
+      'Replace Link'
+    );
+    return choice === 'Replace Link';
   }
 
   private async checkForConflict(

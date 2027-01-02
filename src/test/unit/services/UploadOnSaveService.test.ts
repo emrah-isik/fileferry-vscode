@@ -10,6 +10,7 @@ jest.mock('child_process');
 
 import { PathResolver } from '../../../path/PathResolver';
 import { UploadOrchestratorV2 } from '../../../services/UploadOrchestratorV2';
+import * as remoteLinks from '../../../services/remoteLinks';
 import { FileDateGuard } from '../../../services/FileDateGuard';
 import { UploadHistoryService } from '../../../services/UploadHistoryService';
 import { summaryToHistoryEntries } from '../../../services/summaryToHistoryEntries';
@@ -285,6 +286,18 @@ describe('UploadOnSaveService', () => {
     await saveCallback(makeSavedDoc('/workspace/.vscode/fileferry.json'));
 
     expect(mockUpload).not.toHaveBeenCalled();
+  });
+
+  it('skips a link on an FTP server and says so (register B-03)', async () => {
+    (mockConfigManager.getServerById as jest.Mock).mockResolvedValue({ name: 'Production', server: { ...serverFixture, type: 'ftp' } });
+    const findLinked = jest.spyOn(remoteLinks, 'findLinkedItems').mockImplementation(async (_transfer, items) => items);
+    createService().register();
+
+    await saveCallback(makeSavedDoc('/workspace/src/app.php'));
+
+    expect(mockUpload).not.toHaveBeenCalled();
+    expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(expect.stringContaining('is a link on the server'));
+    findLinked.mockRestore();
   });
 
   describe('file date guard', () => {

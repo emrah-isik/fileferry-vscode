@@ -131,6 +131,17 @@ describe('FileWatcherService', () => {
     expect(mockOutput.appendLine).toHaveBeenCalledWith(expect.stringContaining('/workspace/dist/b.js'));
   });
 
+  it('shows one warning per batch for files that are links on the server (register B-03)', async () => {
+    mockAutoUpload.mockResolvedValue({ status: 'skipped', reason: 'remote-link', fileName: 'x' });
+    await startWith(watchConfig(['dist/**']));
+    changeCallbacks[0](uri('/workspace/dist/a.js'));
+    changeCallbacks[0](uri('/workspace/dist/b.js'));
+    await jest.advanceTimersByTimeAsync(400);
+
+    expect(vscode.window.showWarningMessage).toHaveBeenCalledTimes(1);
+    expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/2 watched file\(s\) skipped.*a\.js, b\.js/));
+  });
+
   it('coalesces rapid repeated writes to the same file into one upload', async () => {
     await startWith(watchConfig(['dist/**']));
     changeCallbacks[0](uri('/workspace/dist/a.js'));

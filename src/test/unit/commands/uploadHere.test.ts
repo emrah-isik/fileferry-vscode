@@ -17,6 +17,7 @@ const mockPickLocalFiles = pickLocalFiles as jest.Mock;
 
 const mockConnection = {
   uploadFile: jest.fn(),
+  listDirectory: jest.fn(),
   createDirectory: jest.fn(),
 };
 
@@ -104,6 +105,15 @@ describe('uploadHere', () => {
       expect(dialogOptions.defaultUri).toEqual(
         expect.objectContaining({ fsPath: '/tmp/workspace' })
       );
+    });
+
+    it('names links that an FTP upload replaces (register B-03)', async () => {
+      mockConfigManager.getServerById.mockResolvedValue({ name: 'Production', server: { ...server, type: 'ftp' } });
+      mockConnection.listDirectory.mockResolvedValue([{ name: 'a.txt', type: 'l' }, { name: 'b.txt', type: '-' }]);
+      await uploadFilesHere('/var/www/html', dependencies());
+      const { detail } = vscode.window.showWarningMessage.mock.calls[0][1];
+      expect(detail).toContain('/var/www/html/a.txt');
+      expect(detail).not.toContain('b.txt');
     });
 
     it('confirms once with the exact count, the bypass note, and the overwrite warning', async () => {

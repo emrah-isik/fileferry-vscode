@@ -5,6 +5,7 @@ import { PathResolver, ResolvedUploadItem } from '../path/PathResolver';
 import { UploadOrchestratorV2 } from '../services/UploadOrchestratorV2';
 import { createTransferService } from '../transferServiceFactory';
 import { FileDateGuard, SkippedItem } from '../services/FileDateGuard';
+import { findLinkedItems, uploadReplacesLinks } from '../services/remoteLinks';
 import { BackupService } from '../services/BackupService';
 import { UploadConfirmation } from '../uploadConfirmation';
 import { CredentialManager } from '../storage/CredentialManager';
@@ -207,6 +208,17 @@ export async function uploadSelected(
         if (newerOnRemote.length > 0) {
           const fileNames = newerOnRemote.map(f => path.basename(f.localPath));
           if (!(await confirmation.confirmOverwriteNewer(serverName, fileNames))) {
+            return;
+          }
+        }
+      }
+
+      if (uploadReplacesLinks(server.type)) {
+        progress.report({ message: 'Checking for links...' });
+        const linkedItems = await findLinkedItems(createTransferService(server.type), uploadItems, target);
+        if (linkedItems.length > 0) {
+          const fileNames = linkedItems.map(item => path.basename(item.localPath));
+          if (!(await confirmation.confirmReplaceLinks(serverName, fileNames))) {
             return;
           }
         }

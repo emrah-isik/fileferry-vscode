@@ -206,6 +206,23 @@ export class UploadConfirmation {
     return choice?.action === 'confirm';
   }
 
+  // FTP only (register B-03): an upload replaces a link, it cannot write the
+  // file behind it. Never suppressed, like the two questions around it.
+  async confirmReplaceLinks(serverName: string, fileNames: string[]): Promise<boolean> {
+    const title = fileNames.length === 1
+      ? `1 file is a link on "${serverName}". FTP cannot write to its target. Replace the link?`
+      : `${fileNames.length} files are links on "${serverName}". FTP cannot write to their targets. Replace the links?`;
+    const choice = await this.showPick(title, [
+      {
+        label: fileNames.length === 1 ? 'Replace link' : 'Replace links',
+        detail: `Each link becomes a regular file: ${fileNames.join(', ')}`,
+        action: 'confirm',
+      },
+      cancelChoice(),
+    ]);
+    return choice?.action === 'confirm';
+  }
+
   // Force upload (36b): the file matches an excluded path pattern.
   async confirmUploadExcluded(localPath: string): Promise<boolean> {
     const fileName = localPath.split(/[\\/]/).pop() ?? localPath;

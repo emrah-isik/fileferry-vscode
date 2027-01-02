@@ -378,6 +378,41 @@ describe('uploadSelected command', () => {
     });
   });
 
+  describe('links on an FTP server (register B-03)', () => {
+    const listing = [{ name: 'app.php', type: 'l' }];
+    const answerLinkQuestion = (label: string) => (vscode.window.showQuickPick as jest.Mock).mockImplementation(
+      async (items: Array<{ label: string }>) => items.find(row => row.label === label) ?? items.find(row => row.label === 'Upload')
+    );
+    const linkQuestions = () => (vscode.window.showQuickPick as jest.Mock).mock.calls.filter(call => /is a link on/.test(call[1]?.title ?? ''));
+
+    beforeEach(() => {
+      (mockConfigManager.getServerById as jest.Mock).mockResolvedValue({ name: 'Production', server: { ...serverFixture, type: 'ftp' } });
+      (createTransferService as jest.Mock).mockReturnValue({ ...sentinelTransfer, listDirectoryDetailed: jest.fn().mockResolvedValue(listing) });
+    });
+    afterEach(() => (createTransferService as jest.Mock).mockReturnValue(sentinelTransfer));
+
+    it('uploads nothing when the user keeps the link, also with confirmations suppressed', async () => {
+      (mockContext.globalState.get as jest.Mock).mockReturnValueOnce(true);
+      answerLinkQuestion('Cancel');
+      await uploadSelected(resource, undefined, dependencies());
+      expect(linkQuestions()).toHaveLength(1);
+      expect(mockUpload).not.toHaveBeenCalled();
+    });
+
+    it('uploads when the user agrees to replace the link', async () => {
+      answerLinkQuestion('Replace link');
+      await uploadSelected(resource, undefined, dependencies());
+      expect(mockUpload).toHaveBeenCalled();
+    });
+
+    it('does not ask over SFTP', async () => {
+      (mockConfigManager.getServerById as jest.Mock).mockResolvedValue({ name: 'Production', server: serverFixture });
+      await uploadSelected(resource, undefined, dependencies());
+      expect(linkQuestions()).toHaveLength(0);
+      expect(mockUpload).toHaveBeenCalled();
+    });
+  });
+
   describe('file date guard', () => {
     it('proceeds with upload when no remote files are newer', async () => {
       mockDateGuardCheck.mockResolvedValue([]);

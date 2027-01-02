@@ -4,6 +4,7 @@ import { PathResolver } from '../path/PathResolver';
 import { UploadOrchestratorV2, UploadSummaryV2 } from './UploadOrchestratorV2';
 import { createTransferService } from '../transferServiceFactory';
 import { FileDateGuard } from './FileDateGuard';
+import { findLinkedItems, uploadReplacesLinks } from './remoteLinks';
 import { UploadHistoryService } from './UploadHistoryService';
 import { summaryToHistoryEntries } from './summaryToHistoryEntries';
 import { InteractionRequiredError } from '../ssh/connectErrors';
@@ -19,7 +20,7 @@ interface Dependencies {
 
 export type AutoUploadTrigger = 'save' | 'watch';
 
-export type AutoUploadSkipReason = 'no-server' | 'gitignored' | 'excluded' | 'remote-newer';
+export type AutoUploadSkipReason = 'no-server' | 'gitignored' | 'excluded' | 'remote-newer' | 'remote-link';
 
 export type AutoUploadOutcome =
   | { status: 'skipped'; reason: AutoUploadSkipReason; fileName: string }
@@ -104,6 +105,13 @@ export async function autoUploadFile(
         };
       }
       // Any other date-guard failure must not block the upload.
+    }
+
+    // Replacing a link needs an answer, and nobody is asked here. A failure to
+    // look is reported: the upload would meet the same connection problem.
+    if (uploadReplacesLinks(server.type)
+      && (await findLinkedItems(createTransferService(server.type), [resolved], target, { interactive: false })).length > 0) {
+      return { status: 'skipped', reason: 'remote-link', fileName };
     }
 
     const orchestrator = new UploadOrchestratorV2(createTransferService(server.type));

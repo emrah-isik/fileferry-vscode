@@ -120,6 +120,7 @@ export class FileWatcherService {
 
     const uploaded: string[] = [];
     const failed: string[] = [];
+    const linked: string[] = [];
     // One warning per flush, not one per file — a burst of build outputs
     // against an unverified host must not stack notifications.
     let verificationRequired: { serverId: string; serverName: string } | null = null;
@@ -138,6 +139,9 @@ export class FileWatcherService {
         uploaded.push(file);
       } else if (outcome.status === 'skipped') {
         this.dependencies.output.appendLine(`FileFerry (watch): skipped ${file} (${outcome.reason})`);
+        if (outcome.reason === 'remote-link') {
+          linked.push(path.basename(file));
+        }
       } else if (outcome.status === 'verification-required') {
         this.dependencies.output.appendLine(`FileFerry (watch): skipped ${file} — ${outcome.error}`);
         verificationRequired = { serverId: outcome.serverId, serverName: outcome.serverName };
@@ -149,6 +153,13 @@ export class FileWatcherService {
 
     if (verificationRequired) {
       showVerificationRequiredWarning(verificationRequired.serverName, verificationRequired.serverId);
+    }
+
+    if (linked.length > 0) {
+      vscode.window.showWarningMessage(
+        `FileFerry: ${linked.length} watched file(s) skipped: links on the server, and FTP cannot write to their targets ` +
+        `(${linked.join(', ')}). Upload them by hand to replace the links.`
+      );
     }
 
     if (uploaded.length > 0) {

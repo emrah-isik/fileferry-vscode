@@ -5,6 +5,7 @@ import { PathResolver, ResolvedUploadItem } from '../path/PathResolver';
 import { UploadOrchestratorV2, UploadSummaryV2 } from '../services/UploadOrchestratorV2';
 import { createTransferService } from '../transferServiceFactory';
 import { FileDateGuard } from '../services/FileDateGuard';
+import { findLinkedItems, uploadReplacesLinks } from '../services/remoteLinks';
 import { BackupService } from '../services/BackupService';
 import { CredentialManager } from '../storage/CredentialManager';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
@@ -210,6 +211,21 @@ export async function uploadToServers(
         }
         plans.length = 0;
         plans.push(...approvedPlans);
+      }
+
+      // A link at the target, per server that cannot write through it
+      for (const plan of [...plans]) {
+        if (!uploadReplacesLinks(plan.server.type)) {
+          continue;
+        }
+        const target = toConnectTarget(await dependencies.credentialManager.getWithSecret(plan.server.credentialId), plan.server.type);
+        const linkedItems = await findLinkedItems(createTransferService(plan.server.type), plan.uploadItems, target);
+        if (linkedItems.length > 0) {
+          const fileNames = linkedItems.map(item => path.basename(item.localPath));
+          if (!(await confirmation.confirmReplaceLinks(plan.serverName, fileNames))) {
+            plans.splice(plans.indexOf(plan), 1); // Skip this server
+          }
+        }
       }
 
       if (plans.length === 0) {
