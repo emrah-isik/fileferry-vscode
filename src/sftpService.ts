@@ -46,6 +46,17 @@ async function localFileSize(localPath: string): Promise<number | undefined> {
   }
 }
 
+// ssh2-sftp-client has lstat(), its type package does not.
+type SftpClientWithLstat = SftpClient & { lstat(remotePath: string): Promise<SftpClient.FileStats> };
+
+// Where an upload writes: the path itself, or the real file behind a link.
+interface UploadTarget {
+  path: string;
+  mode: number;
+  /** The path is a link the server does not resolve: only writing into it keeps it. */
+  overwriteInPlace: boolean;
+}
+
 export class SftpService implements TransferService, RemoteCommandRunner {
   private client: SftpClient | null = null;
   // Pool leases held by the current session's jump-host chain (18a-2a).
@@ -389,18 +400,39 @@ export class SftpService implements TransferService, RemoteCommandRunner {
     // field, and the remaining steps must fail on the closed session.
     const client = this.client;
 
+    const target = await this.resolveUploadTarget(client, remotePath, options?.newFileMode);
+
     // Always name the mode (register R2-8): ssh2's write stream sets its mode
     // with an explicit chmod and defaults to 0o666, which the server's umask
     // does not narrow, so an upload without one ends world-writable.
-    const putOptions = {
-      writeStreamOptions: { mode: await this.modeForUpload(remotePath, options?.newFileMode) },
+    const putOptions = { writeStreamOptions: { mode: target.mode } };
+
+    await this.writeUpload(client, localPath, target, putOptions);
+
+    if (target.path !== remotePath) {
+      connectProviderRegistry.get().log(`${remotePath} is a link, wrote ${target.path}`);
+    }
+  }
+
+  private async writeUpload(
+    client: SftpClient,
+    localPath: string,
+    target: UploadTarget,
+    putOptions: { writeStreamOptions: { mode: number } }
+  ): Promise<void> {
+    const sizeBefore = await localFileSize(localPath);
+    const overwriteInPlace = async (): Promise<void> => {
+      await client.put(localPath, target.path, putOptions);
+      await this.assertStoredCompletely(localPath, sizeBefore, target.path);
     };
+    if (target.overwriteInPlace) {
+      return overwriteInPlace();
+    }
 
     // Atomic upload: write to a temp file, then rename in one operation.
     // If the transfer is interrupted, the original file remains intact.
     // Unique per upload: see atomicUploadTempPath.
-    const tempPath = atomicUploadTempPath(remotePath);
-    const sizeBefore = await localFileSize(localPath);
+    const tempPath = atomicUploadTempPath(target.path);
 
     try {
       await client.put(localPath, tempPath, putOptions);
@@ -408,16 +440,14 @@ export class SftpService implements TransferService, RemoteCommandRunner {
       const error = err as { code?: string | number; message?: string };
       // Remote directory doesn't exist — create it recursively and retry
       if (error.code === 'ERR_BAD_PATH' || error.message?.includes('No such file')) {
-        const remoteDir = path.posix.dirname(remotePath);
+        const remoteDir = path.posix.dirname(target.path);
         await client.mkdir(remoteDir, true);
         await client.put(localPath, tempPath, putOptions);
       } else if (isPermissionDenied(error)) {
         // Target file is writable but the directory isn't (common on shared
         // hosting), so creating the sidecar temp file fails. Fall back to a
         // direct overwrite — non-atomic, but lets the upload succeed.
-        await client.put(localPath, remotePath, putOptions);
-        await this.assertStoredCompletely(localPath, sizeBefore, remotePath);
-        return;
+        return overwriteInPlace();
       } else {
         throw err;
       }
@@ -428,9 +458,9 @@ export class SftpService implements TransferService, RemoteCommandRunner {
       // posixRename uses OpenSSH's POSIX rename extension — atomic overwrite.
       // Falls back to regular rename (works when the target doesn't exist yet).
       try {
-        await client.posixRename(tempPath, remotePath);
+        await client.posixRename(tempPath, target.path);
       } catch {
-        await client.rename(tempPath, remotePath);
+        await client.rename(tempPath, target.path);
       }
     } catch (err: unknown) {
       // Clean up the orphaned temp file
@@ -470,16 +500,47 @@ export class SftpService implements TransferService, RemoteCommandRunner {
     }
   }
 
-  // The mode an upload to `remotePath` must write: the mode of the file it
-  // replaces, so a deploy never changes permissions, or the mode for a new
-  // file. A target that cannot be inspected is treated as new.
-  private async modeForUpload(remotePath: string, newFileMode: number = DEFAULT_NEW_FILE_MODE): Promise<number> {
+  // What an upload to `remotePath` must write, and with which mode: the mode of
+  // the file it replaces, so a deploy never changes permissions, or the mode for
+  // a new file. A path that cannot be inspected is treated as new.
+  //
+  // A link is followed to its real file (register B-03): the rename at the end
+  // of an upload would replace the link and leave the real file as it was. An
+  // ordinary file costs one request, as before.
+  private async resolveUploadTarget(
+    client: SftpClient, remotePath: string, newFileMode: number = DEFAULT_NEW_FILE_MODE
+  ): Promise<UploadTarget> {
+    let isLink: boolean;
+    let mode: number;
     try {
-      const stats = await this.client!.stat(remotePath);
-      return stats.mode & PERMISSION_BITS;
+      const entry = await (client as SftpClientWithLstat).lstat(remotePath);
+      isLink = entry.isSymbolicLink;
+      mode = entry.mode & PERMISSION_BITS;
     } catch {
-      return newFileMode;
+      return { path: remotePath, mode: newFileMode, overwriteInPlace: false };
     }
+    if (!isLink) {
+      return { path: remotePath, mode, overwriteInPlace: false };
+    }
+
+    // '' stands for a path the server cannot resolve.
+    const realPath = await client.realPath(remotePath).catch(() => '');
+    const resolved = realPath !== '' && realPath !== remotePath;
+    const realFile = await client.stat(remotePath).catch((err: unknown) => {
+      if ((err as { code?: string | number }).code !== 'ENOENT') {
+        throw err;
+      }
+      const pointsTo = resolved ? ` (it points to ${realPath})` : '';
+      throw new Error(`${remotePath} is a broken link on the server${pointsTo}. Nothing was uploaded.`);
+    });
+    if (realFile.isDirectory) {
+      throw new Error(`${remotePath} is a link to a folder on the server. Nothing was uploaded.`);
+    }
+    return {
+      path: resolved ? realPath : remotePath,
+      mode: realFile.mode & PERMISSION_BITS,
+      overwriteInPlace: !resolved,
+    };
   }
 
   // Downloads a remote file and returns its content as a Buffer.
