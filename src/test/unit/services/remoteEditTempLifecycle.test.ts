@@ -30,7 +30,7 @@ const server = {
   credentialId: 'cred-1', credentialName: 'deploy@prod',
   rootPath: '/var/www', mappings: [], excludedPaths: [],
 };
-const mockConnection = { statRemote: jest.fn(), downloadFile: jest.fn(), uploadFile: jest.fn() };
+const mockConnection = { forServer: () => mockConnection, statRemote: jest.fn(), downloadFile: jest.fn(), uploadFile: jest.fn() };
 const mockConfigManager = { getConfig: jest.fn(), getServerById: jest.fn() };
 const mockOutput = { appendLine: jest.fn(), show: jest.fn() };
 

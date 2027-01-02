@@ -147,6 +147,11 @@ export class RemoteBrowserProvider implements vscode.TreeDataProvider<RemoteFile
       || this.listedServerId === await this.connection.getDefaultServerId();
   }
 
+  /** The server whose rows and path the panel shows; null when nothing is listed. */
+  getListedServerId(): string | null {
+    return this.listedServerId;
+  }
+
   private rememberListing(parentPath: string, items: RemoteFileItem[]): void {
     const serverId = this.connection.getCurrentServerId();
     if (serverId !== this.listedServerId) {

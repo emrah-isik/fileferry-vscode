@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { FileEntry } from '../transferService';
-import { RemoteBrowserConnection } from '../remoteBrowser/RemoteBrowserConnection';
+import { RemoteOperations } from '../remoteBrowser/serverBoundOperations';
 
 // Interactive remote-directory picker over the panel's own connection
 // (feature 33d L2): a QuickPick loop of "Select this folder" / ".." /
@@ -12,7 +12,7 @@ import { RemoteBrowserConnection } from '../remoteBrowser/RemoteBrowserConnectio
 // this one is reusable by any panel command that needs a destination.
 // A "Type a path…" row is a deferred nicety (see the feature 33 plan).
 export async function pickRemoteDirectory(
-  connection: RemoteBrowserConnection,
+  connection: RemoteOperations,
   startPath: string,
   title: string
 ): Promise<string | undefined> {

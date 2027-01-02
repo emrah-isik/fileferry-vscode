@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { RemoteEntry } from '../remoteBrowser/RemoteFileItem';
-import { RemoteBrowserConnection } from '../remoteBrowser/RemoteBrowserConnection';
+import { RemoteOperations } from '../remoteBrowser/serverBoundOperations';
 import { RemoteEditSessionRegistry } from '../services/RemoteEditSessionRegistry';
 import { privateTempDirectory } from '../services/PrivateTempDirectory';
 
@@ -17,7 +17,7 @@ function getTempFileName(remotePath: string): string {
 
 export async function openRemoteFile(
   entry: RemoteEntry,
-  connection: RemoteBrowserConnection,
+  connection: RemoteOperations,
   registry: RemoteEditSessionRegistry
 ): Promise<void> {
   try {

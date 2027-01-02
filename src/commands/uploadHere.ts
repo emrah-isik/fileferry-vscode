@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import * as os from 'os';
 import * as path from 'path';
 import * as crypto from 'crypto';
-import { RemoteBrowserConnection } from '../remoteBrowser/RemoteBrowserConnection';
+import { DefaultServerChangedError, RemoteOperations, showBatchStopped } from '../remoteBrowser/serverBoundOperations';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
 import { ProjectConfig } from '../models/ProjectConfig';
 import { UploadHistoryService } from '../services/UploadHistoryService';
@@ -11,7 +11,7 @@ import { walkLocalTree } from '../services/SyncTreeWalker';
 import { pickLocalDirectory, pickLocalFiles } from './pickLocalDirectory';
 
 export interface UploadHereDependencies {
-  connection: RemoteBrowserConnection;
+  connection: RemoteOperations;
   configManager: ProjectConfigManager;
   output: vscode.OutputChannel;
   refresh: () => void;
@@ -193,6 +193,7 @@ async function runUploadBatch(
   const historyEntries: UploadHistoryEntry[] = [];
   let uploadedCount = 0;
   let remainingCount = 0;
+  let stopped = false;
 
   await vscode.window.withProgress(
     {
@@ -227,6 +228,10 @@ async function runUploadBatch(
           uploadedCount++;
           historyEntries.push(makeHistoryEntry(config, serverName, upload, 'success'));
         } catch (err: unknown) {
+          if (err instanceof DefaultServerChangedError) {
+            stopped = true;
+            break;
+          }
           const message = err instanceof Error ? err.message : String(err);
           failures.push({ name: path.basename(upload.localPath), message });
           historyEntries.push(makeHistoryEntry(config, serverName, upload, 'failed', message));
@@ -242,6 +247,10 @@ async function runUploadBatch(
     vscode.window.showErrorMessage(
       `FileFerry: Failed to upload ${failures.length} of ${fileCount} ${fileWord} — ${failureDescriptions.join('; ')}`
     );
+  }
+
+  if (stopped) {
+    showBatchStopped(fileCount - uploadedCount - failures.length, fileCount, 'files');
   }
 
   if (remainingCount > 0) {

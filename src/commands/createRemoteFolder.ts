@@ -1,10 +1,10 @@
 import * as vscode from 'vscode';
-import { RemoteBrowserConnection } from '../remoteBrowser/RemoteBrowserConnection';
+import { RemoteOperations } from '../remoteBrowser/serverBoundOperations';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
 import { validateRemoteEntryName } from '../utils/validation';
 
 export interface CreateRemoteFolderDependencies {
-  connection: RemoteBrowserConnection;
+  connection: RemoteOperations;
   configManager: ProjectConfigManager;
   output: vscode.OutputChannel;
   refresh: () => void;

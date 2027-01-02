@@ -3,7 +3,7 @@ import * as path from 'path';
 import * as fs from 'fs/promises';
 import * as crypto from 'crypto';
 import { RemoteEntry } from '../remoteBrowser/RemoteFileItem';
-import { RemoteBrowserConnection } from '../remoteBrowser/RemoteBrowserConnection';
+import { RemoteOperations } from '../remoteBrowser/serverBoundOperations';
 import { PathResolver } from '../path/PathResolver';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
 import { compareFileContents } from '../utils/compareFileContents';
@@ -18,7 +18,7 @@ function getTempFileName(remotePath: string): string {
 
 export async function diffRemoteWithLocal(
   entry: RemoteEntry,
-  connection: RemoteBrowserConnection,
+  connection: RemoteOperations,
   configManager: ProjectConfigManager
 ): Promise<void> {
   const workspaceFolders = vscode.workspace.workspaceFolders;

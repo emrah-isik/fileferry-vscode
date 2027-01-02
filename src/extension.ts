@@ -20,6 +20,7 @@ import { ProjectSettingsPanel } from './ui/webviews/ProjectSettingsPanel';
 import { UploadHistoryPanel } from './ui/webviews/UploadHistoryPanel';
 import { SshCredentialPanel } from './ui/webviews/SshCredentialPanel';
 import { RemoteBrowserConnection } from './remoteBrowser/RemoteBrowserConnection';
+import { RemoteOperations } from './remoteBrowser/serverBoundOperations';
 import { RemoteFileItem } from './remoteBrowser/RemoteFileItem';
 import { toConnectTarget } from './connectTarget';
 import { resolveUploadOnSave, uploadOnSaveToggleMessage } from './services/uploadOnSaveResolution';
@@ -471,6 +472,14 @@ export function activate(context: vscode.ExtensionContext): void {
   ): vscode.Disposable =>
     vscode.commands.registerCommand(command, onCurrentListing(browserProvider, handler));
 
+  // What those commands work with: the connection bound to the server whose
+  // rows the panel shows, so a prompt or a batch that outlives a change of the
+  // default server cannot act on the new one (register B-01).
+  const panelConnection = (): RemoteOperations => {
+    const serverId = browserProvider.getListedServerId();
+    return serverId === null ? browserConnection : browserConnection.forServer(serverId);
+  };
+
   // The terminal dials its own raw ssh2 client through the same registry
   // providers (prompts, host keys, pool) as every SFTP connect.
   const openTerminal = (selection: OpenSshTerminalSelection): Promise<void> =>
@@ -587,7 +596,7 @@ export function activate(context: vscode.ExtensionContext): void {
         if (!target) {
           return;
         }
-        return openRemoteFile(target.entry, browserConnection, remoteEditSessionRegistry);
+        return openRemoteFile(target.entry, panelConnection(), remoteEditSessionRegistry);
       }
     ),
 
@@ -601,7 +610,7 @@ export function activate(context: vscode.ExtensionContext): void {
       'fileferry.remoteBrowser.downloadToWorkspace',
       withErrorHandling('downloadToWorkspace', async (item: unknown, selectedItems?: unknown) => {
         const targetEntries = listedTargets(item, selectedItems).map(target => target.entry);
-        await downloadToWorkspace(targetEntries, browserConnection, configManager);
+        await downloadToWorkspace(targetEntries, panelConnection(), configManager);
       })
     ),
 
@@ -612,7 +621,7 @@ export function activate(context: vscode.ExtensionContext): void {
         if (!target) {
           return;
         }
-        await diffRemoteWithLocal(target.entry, browserConnection, configManager);
+        await diffRemoteWithLocal(target.entry, panelConnection(), configManager);
       })
     ),
 
@@ -620,7 +629,7 @@ export function activate(context: vscode.ExtensionContext): void {
       'fileferry.remoteBrowser.delete',
       (item: unknown, selectedItems?: unknown) => deleteRemoteItem(
         listedTargets(item, selectedItems),
-        browserConnection,
+        panelConnection(),
         () => browserProvider.refresh()
       )
     ),
@@ -633,7 +642,7 @@ export function activate(context: vscode.ExtensionContext): void {
           return;
         }
         return renameRemoteItem(target.entry, {
-          connection: browserConnection,
+          connection: panelConnection(),
           configManager,
           registry: remoteEditSessionRegistry,
           output,
@@ -646,7 +655,7 @@ export function activate(context: vscode.ExtensionContext): void {
       'fileferry.remoteBrowser.duplicate',
       (item: unknown, selectedItems?: unknown) =>
         duplicateRemoteItem(listedTargets(item, selectedItems), {
-          connection: browserConnection,
+          connection: panelConnection(),
           configManager,
           output,
           refresh: () => browserProvider.refresh(),
@@ -657,7 +666,7 @@ export function activate(context: vscode.ExtensionContext): void {
       'fileferry.remoteBrowser.move',
       (item: unknown, selectedItems?: unknown) =>
         moveRemoteItem(listedTargets(item, selectedItems), {
-          connection: browserConnection,
+          connection: panelConnection(),
           configManager,
           registry: remoteEditSessionRegistry,
           output,
@@ -670,7 +679,7 @@ export function activate(context: vscode.ExtensionContext): void {
       'fileferry.remoteBrowser.chmod',
       (item: unknown, selectedItems?: unknown) =>
         chmodRemoteItem(listedTargets(item, selectedItems), {
-          connection: browserConnection,
+          connection: panelConnection(),
           configManager,
           output,
           refresh: () => browserProvider.refresh(),
@@ -685,7 +694,7 @@ export function activate(context: vscode.ExtensionContext): void {
           return;
         }
         return uploadFilesHere(target.entry.remotePath, {
-          connection: browserConnection,
+          connection: panelConnection(),
           configManager,
           output,
           refresh: () => browserProvider.refresh(),
@@ -701,7 +710,7 @@ export function activate(context: vscode.ExtensionContext): void {
           return;
         }
         return uploadFolderHere(target.entry.remotePath, {
-          connection: browserConnection,
+          connection: panelConnection(),
           configManager,
           output,
           refresh: () => browserProvider.refresh(),
@@ -718,7 +727,7 @@ export function activate(context: vscode.ExtensionContext): void {
           return;
         }
         return uploadFilesHere(currentPath, {
-          connection: browserConnection,
+          connection: panelConnection(),
           configManager,
           output,
           refresh: () => browserProvider.refresh(),
@@ -735,7 +744,7 @@ export function activate(context: vscode.ExtensionContext): void {
           return;
         }
         return uploadFolderHere(currentPath, {
-          connection: browserConnection,
+          connection: panelConnection(),
           configManager,
           output,
           refresh: () => browserProvider.refresh(),
@@ -751,7 +760,7 @@ export function activate(context: vscode.ExtensionContext): void {
           return;
         }
         return createRemoteFile(target.entry.remotePath, {
-          connection: browserConnection,
+          connection: panelConnection(),
           configManager,
           registry: remoteEditSessionRegistry,
           output,
@@ -768,7 +777,7 @@ export function activate(context: vscode.ExtensionContext): void {
           return;
         }
         return createRemoteFolder(target.entry.remotePath, {
-          connection: browserConnection,
+          connection: panelConnection(),
           configManager,
           output,
           refresh: () => browserProvider.refresh(),
@@ -785,7 +794,7 @@ export function activate(context: vscode.ExtensionContext): void {
           return;
         }
         return createRemoteFile(currentPath, {
-          connection: browserConnection,
+          connection: panelConnection(),
           configManager,
           registry: remoteEditSessionRegistry,
           output,
@@ -803,7 +812,7 @@ export function activate(context: vscode.ExtensionContext): void {
           return;
         }
         return createRemoteFolder(currentPath, {
-          connection: browserConnection,
+          connection: panelConnection(),
           configManager,
           output,
           refresh: () => browserProvider.refresh(),

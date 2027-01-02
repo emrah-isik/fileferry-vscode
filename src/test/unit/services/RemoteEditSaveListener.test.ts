@@ -23,6 +23,7 @@ const BASE_MTIME_MS = new Date('2026-07-12T10:00:00Z').getTime();
 const EDITED_CONTENT = Buffer.from('<?php echo "edited";');
 
 const mockConnection = {
+  forServer: jest.fn((_serverId: string): unknown => mockConnection),
   statRemote: jest.fn(),
   downloadFile: jest.fn(),
   uploadFile: jest.fn(),
@@ -537,5 +538,25 @@ describe('RemoteEditSaveListener', () => {
         expect.anything()
       );
     });
+  });
+
+  // Register B-01: the conflict prompt can stay open while the default server
+  // changes, so the save must be bound to the file's own server throughout.
+  it('runs every remote operation of a save on the server the file came from', async () => {
+    registry.register(TEMP_PATH, session());
+    const ownServer = {
+      statRemote: jest.fn().mockResolvedValue({ mtime: new Date(BASE_MTIME_MS) }),
+      downloadFile: jest.fn(),
+      uploadFile: jest.fn().mockResolvedValue(undefined),
+    };
+    mockConnection.forServer.mockImplementation(serverId => (serverId === 'server-1' ? ownServer : mockConnection));
+
+    await saveCallback(makeDoc());
+
+    expect(ownServer.statRemote).toHaveBeenCalled();
+    expect(ownServer.uploadFile).toHaveBeenCalledTimes(1);
+    expect(mockConnection.statRemote).not.toHaveBeenCalled();
+    expect(mockConnection.uploadFile).not.toHaveBeenCalled();
+    mockConnection.forServer.mockImplementation(() => mockConnection);
   });
 });
