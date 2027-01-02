@@ -1,9 +1,10 @@
 import { Client as FtpClient } from 'basic-ftp';
 import * as fs from 'fs';
 import * as path from 'path';
+import { ContentChangedError, sendVerified, withVerifiedCopy } from './verifiedSource';
 import { atomicUploadTempPath } from './atomicUploadTempPath';
 import { Writable } from 'stream';
-import { TransferService, RemoteTarget, FileEntry } from './transferService';
+import { TransferService, RemoteTarget, FileEntry, UploadFileOptions } from './transferService';
 import type { ConnectTarget } from './connectTarget';
 import { connectProviderRegistry } from './ssh/connectProviders';
 
@@ -67,16 +68,35 @@ export class FtpService implements TransferService {
     });
   }
 
-  async uploadFile(localPath: string, remotePath: string): Promise<void> {
+  async uploadFile(localPath: string, remotePath: string, options?: UploadFileOptions): Promise<void> {
     if (!this.client) {
       throw new Error('Not connected. Call connect() before uploading.');
     }
 
     // Unique per upload: see atomicUploadTempPath.
     const tempPath = atomicUploadTempPath(remotePath);
+    const client = this.client;
+    const expectedSha256 = options?.expectedSha256;
+    const putTemporary = async (): Promise<void> => {
+      if (expectedSha256 === undefined) {
+        await client.uploadFrom(fs.createReadStream(localPath), tempPath);
+        return;
+      }
+      try {
+        await sendVerified(localPath, expectedSha256, source => client.uploadFrom(source, tempPath));
+      } catch (error: unknown) {
+        if (error instanceof ContentChangedError) {
+          await client.remove(tempPath).catch(() => undefined);
+        }
+        throw error;
+      }
+    };
+    const overwriteInPlace = async (sourcePath: string): Promise<void> => {
+      await client.uploadFrom(fs.createReadStream(sourcePath), remotePath);
+    };
 
     try {
-      await this.client.uploadFrom(fs.createReadStream(localPath), tempPath);
+      await putTemporary();
     } catch (err: unknown) {
       const msg = (err as Error).message ?? '';
       // 553 can mean either: vsftpd answers it for a missing folder as well as
@@ -85,12 +105,14 @@ export class FtpService implements TransferService {
         || (/^553\b/.test(msg) && !(await this.canEnterDirectory(path.posix.dirname(remotePath))))) {
         const remoteDir = path.posix.dirname(remotePath);
         await this.client.ensureDir(remoteDir);
-        await this.client.uploadFrom(fs.createReadStream(localPath), tempPath);
+        await putTemporary();
       } else if (isFtpPermissionDenied(msg)) {
         // Directory denies new files (sidecar temp rejected) but the target
         // file itself may be writable. Fall back to a direct overwrite —
         // non-atomic, but lets the upload succeed on restrictive servers.
-        await this.client.uploadFrom(fs.createReadStream(localPath), remotePath);
+        await (expectedSha256 === undefined
+          ? overwriteInPlace(localPath)
+          : withVerifiedCopy(localPath, expectedSha256, overwriteInPlace));
         return;
       } else {
         throw err;

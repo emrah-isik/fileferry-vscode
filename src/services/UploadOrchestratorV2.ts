@@ -5,6 +5,7 @@ import { ResolvedUploadItem } from '../path/PathResolver';
 import { ProjectServer } from '../models/ProjectConfig';
 import { runHooks, preflightHookSecrets, HookSecretSource } from './HookRunner';
 import { SecretMaskingOutputChannel } from './SecretMaskingOutputChannel';
+import { ContentChangedError } from '../verifiedSource';
 
 export interface UploadSummaryV2 {
   succeeded: ResolvedUploadItem[];
@@ -15,6 +16,17 @@ export interface UploadSummaryV2 {
   // Set when a pre-deploy hook failed and aborted the deploy — nothing was
   // transferred. Callers surface this as an error rather than a success.
   hookAborted?: boolean;
+  // Set when an approved deploy could not go on as approved (see
+  // ApprovedRunChecks): the reason. Everything not yet done is in `cancelled`.
+  stopped?: string;
+}
+
+/** What an approved deploy is held to while it runs (feature 45, M2). */
+export interface ApprovedRunChecks {
+  /** The approved contents of a file. */
+  sha256Of(localPath: string): string;
+  /** Throws when the run may no longer change anything. Called before every change. */
+  beforeChange(): Promise<void>;
 }
 
 // Everything the orchestrator needs to run deploy hooks. When absent — or when
@@ -56,7 +68,7 @@ export class UploadOrchestratorV2 {
     hookContext?: HookExecutionContext,
     // interactive:false = background trigger (upload-on-save / watch): the
     // connect never prompts and fails fast with InteractionRequiredError.
-    options?: { interactive?: boolean }
+    options?: { interactive?: boolean; approved?: ApprovedRunChecks }
   ): Promise<UploadSummaryV2> {
     const result: UploadSummaryV2 = { succeeded: [], failed: [], deleted: [], deleteFailed: [] };
 
@@ -165,8 +177,17 @@ export class UploadOrchestratorV2 {
           result.cancelled = items.slice(i);
           break;
         }
+        if (!(await this.mayGoOn(options?.approved, result))) {
+          result.cancelled = items.slice(i);
+          break;
+        }
         try {
-          await this.sftp.uploadFile(items[i].localPath, items[i].remotePath);
+          if (options?.approved) {
+            const expectedSha256 = options.approved.sha256Of(items[i].localPath);
+            await this.sftp.uploadFile(items[i].localPath, items[i].remotePath, { expectedSha256 });
+          } else {
+            await this.sftp.uploadFile(items[i].localPath, items[i].remotePath);
+          }
           if (server?.filePermissions !== undefined) {
             try {
               await this.sftp.chmod(items[i].remotePath, server.filePermissions);
@@ -176,6 +197,11 @@ export class UploadOrchestratorV2 {
           }
           result.succeeded.push(items[i]);
         } catch (err: unknown) {
+          if (err instanceof ContentChangedError) {
+            result.stopped = err.message;
+            result.cancelled = items.slice(i);
+            break;
+          }
           result.failed.push({
             localPath: items[i].localPath,
             error: err instanceof Error ? err.message : String(err),
@@ -183,8 +209,11 @@ export class UploadOrchestratorV2 {
         }
       }
 
-      if (!token?.isCancellationRequested) {
+      if (!token?.isCancellationRequested && result.stopped === undefined) {
         for (const remotePath of deleteRemotePaths) {
+          if (!(await this.mayGoOn(options?.approved, result))) {
+            break;
+          }
           try {
             await this.sftp.deleteFile(remotePath);
             result.deleted.push(remotePath);
@@ -212,6 +241,7 @@ export class UploadOrchestratorV2 {
         activeHookContext &&
         postDeployHooks.length > 0 &&
         transferredSomething &&
+        result.stopped === undefined &&
         !token?.isCancellationRequested
       ) {
         await runHooks({
@@ -233,5 +263,15 @@ export class UploadOrchestratorV2 {
     }
 
     return result;
+  }
+
+  private async mayGoOn(approved: ApprovedRunChecks | undefined, result: UploadSummaryV2): Promise<boolean> {
+    try {
+      await approved?.beforeChange();
+      return true;
+    } catch (error: unknown) {
+      result.stopped = error instanceof Error ? error.message : String(error);
+      return false;
+    }
   }
 }
