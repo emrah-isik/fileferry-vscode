@@ -188,6 +188,25 @@ describe('JumpHostPool', () => {
     expect(clients).toHaveLength(1);
   });
 
+  // Register C-01: a clean close during the login (for example after the
+  // server's login grace time) emits no error, and the slot hung for good.
+  it('a jump host that closes during the login rejects every waiter, and the next acquire dials again', async () => {
+    readyMode = 'manual';
+    const first = pool.acquire(request());
+    const second = pool.acquire(request());
+    await flushMicrotasks();
+    const outcomes = Promise.allSettled([first, second]);
+    clients[0].emit('end');
+    clients[0].emit('close');
+
+    for (const outcome of await outcomes) {
+      expect(outcome).toMatchObject({ status: 'rejected', reason: { message: expect.stringMatching(/closed the connection during login/) } });
+    }
+    readyMode = 'auto';
+    await expect(pool.acquire(request())).resolves.toBeDefined();
+    expect(clients).toHaveLength(2);
+  });
+
   it('last release closes the hop only after the 5-minute idle timeout', async () => {
     jest.useFakeTimers({ doNotFake: ["setImmediate"] });
     try {
