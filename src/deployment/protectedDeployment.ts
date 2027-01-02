@@ -38,7 +38,8 @@ export interface DeploymentClaims {
 export interface Claim {
   /** Throws when the claim is no longer held. */
   check(): Promise<void>;
-  release(): Promise<void>;
+  /** `ran`: a deployment was carried out, so older plans of other windows are out of date. */
+  release(ran: boolean): Promise<void>;
 }
 
 /** For one window alone: nothing is shared, everything is granted. */
@@ -141,12 +142,14 @@ export async function deployWithApproval(
     if (claim === null) {
       return { state: 'busy-elsewhere' };
     }
+    let ran = false;
     try {
       if (await claims.lastFinishedAt() <= approved.createdAt) {
+        ran = true;
         return { state: 'finished', servers: await runAll(label, approved, host, claim) };
       }
     } finally {
-      await claim.release();
+      await claim.release(ran);
     }
     // Another window deployed after this plan was made: look and ask again.
     plan = await makePlan();

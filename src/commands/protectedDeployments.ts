@@ -24,7 +24,7 @@ export interface ProtectedDeploymentsDependencies {
   setting: ProtectionSetting;
   dialog: ApprovalDialog;
   review?: ReviewView & { reveal(): void };
-  claimsFor(workspaceRoot: string): DeploymentClaims;
+  claims: DeploymentClaims;
 }
 
 /**
@@ -60,11 +60,10 @@ export class ProtectedDeployments {
   }
 
   private host(): ProtectedHost {
-    const { context, output, setting, dialog, review, claimsFor } = this.dependencies;
+    const { context, output, setting, dialog, review, claims } = this.dependencies;
     const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '';
     return {
-      workspaceRoot, dialog, review, setting, output,
-      claims: claimsFor(workspaceRoot),
+      workspaceRoot, dialog, review, setting, output, claims,
       readServer: serverId => this.readServer(serverId),
       connectionFor: server => createTransferService(server.type),
       isTrusted: vscode.workspace.isTrusted,

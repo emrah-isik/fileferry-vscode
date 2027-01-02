@@ -141,7 +141,7 @@ export class CommandHarness {
   dependencies() {
     const { credentialManager, configManager, context, output, setting, review } = this;
     const protection = new ProtectedDeployments({
-      credentialManager, configManager, context, output, setting, review, dialog: vscodeApprovalDialog, claimsFor: () => this.claims,
+      credentialManager, configManager, context, output, setting, review, dialog: vscodeApprovalDialog, claims: this.claims,
     });
     return { credentialManager, configManager, context, output, protection };
   }

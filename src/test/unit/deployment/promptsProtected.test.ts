@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { CommandHarness } from '../../helpers/commandHarness';
+import { SharedClaims } from '../../../deployment/sharedClaims';
 
 jest.mock('../../../transferServiceFactory', () => ({ createTransferService: jest.fn() }));
 
@@ -128,6 +129,61 @@ describe('questions per action, protection on', () => {
       harness.local('a.php');
       await harness.upload('a.php');
       expectAsked([], []);
+    });
+  });
+
+  describe('two windows on one workspace', () => {
+    let here: SharedClaims;
+    let other: SharedClaims;
+
+    beforeEach(() => {
+      here = new SharedClaims(harness.workspace);
+      other = new SharedClaims(harness.workspace);
+      harness.claims = here;
+      harness.local('a.php');
+    });
+    afterEach(async () => {
+      await here.dispose();
+      await other.dispose();
+    });
+
+    it('opens no second dialog for the deployment that waits in the other window', async () => {
+      const announce = jest.spyOn(here, 'announce');
+      await harness.upload('a.php');
+      await other.announce(announce.mock.calls[0][0]);
+      harness.server.nodes.delete('/www/a.php');
+      await harness.upload('a.php');
+      expect(harness.asked).toEqual([DEPLOY]);
+      expect(harness.messages[harness.messages.length - 1]).toContain('waiting for its approval in another window');
+    });
+
+    it('deploys nothing while the other window deploys', async () => {
+      const claim = await other.claim();
+      await harness.upload('a.php');
+      expect(harness.server.changes).toEqual([]);
+      expect(harness.messages[0]).toContain('another window on this workspace is deploying');
+      await claim!.release(true);
+      await harness.upload('a.php');
+      expect(harness.server.changes).toEqual(['upload /www/a.php']);
+    });
+
+    it('asks again when the other window deployed while the dialog was open', async () => {
+      harness.modalAnswer = buttons => {
+        if (harness.modals.length === 0) {
+          const folder = path.join(harness.workspace, '.vscode', 'fileferry-deployments');
+          fs.writeFileSync(path.join(folder, 'finished.json'), JSON.stringify({ at: Date.now() + 1 }));
+        }
+        return buttons[buttons.length - 1];
+      };
+      const asked = harness.upload('a.php');
+      await asked;
+      expectAsked([DEPLOY, DEPLOY], ['upload /www/a.php']);
+    });
+
+    it('leaves no waiting file or claim behind, also after Cancel', async () => {
+      harness.modalAnswer = () => undefined;
+      await harness.upload('a.php');
+      expect(fs.readdirSync(path.join(harness.workspace, '.vscode', 'fileferry-deployments'))).toEqual([]);
     });
   });
 });
