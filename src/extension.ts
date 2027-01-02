@@ -74,6 +74,7 @@ import { SharedClaims } from './deployment/sharedClaims';
 import { vscodeProtectionStorage } from './storage/vscodeProtectionStorage';
 import { vscodeApprovalDialog } from './ui/vscodeApprovalDialog';
 import { ProtectedDeployments } from './commands/protectedDeployments';
+import { ProtectionStatusItem, suggestAgentProtection, switchAgentProtection } from './commands/agentProtection';
 import { AutomaticUploads, FollowPanelChange } from './commands/automaticUploads';
 import { AutomaticUploadConsents } from './deployment/automaticUpload';
 
@@ -218,6 +219,14 @@ export function activate(context: vscode.ExtensionContext): void {
     readServer: serverId => protection.readServer(serverId),
     turnOff: () => configManager.turnOffAutomaticUpload(),
   });
+  if (protectionSetting) {
+    context.subscriptions.push(new ProtectionStatusItem(protectionSetting));
+    suggestAgentProtection(context.globalState, protectionSetting, async () =>
+      Object.keys((await configManager.getConfig())?.servers ?? {}).length > 0
+    ).catch(err => {
+      output.appendLine(`[warn] ${err instanceof Error ? err.message : String(err)}`);
+    });
+  }
   const followPanelChange = automaticUploads?.followPanelChange;
   const followCommandChange: FollowPanelChange = automaticUploads?.followCommandChange ?? (change => change());
 
@@ -242,6 +251,11 @@ export function activate(context: vscode.ExtensionContext): void {
   }));
 
   context.subscriptions.push(
+    vscode.commands.registerCommand(
+      'fileferry.agentProtection',
+      withErrorHandling('agentProtection', () => switchAgentProtection(protectionSetting, vscodeApprovalDialog))
+    ),
+
     vscode.commands.registerCommand(
       'fileferry.uploadSelected',
       withErrorHandling('uploadSelected',

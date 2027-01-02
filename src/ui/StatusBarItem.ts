@@ -108,6 +108,10 @@ export class StatusBarItem implements vscode.Disposable {
         label: '$(history) Upload History',
         id: 'showUploadHistory',
       },
+      {
+        label: '$(shield) Agent Protection',
+        id: 'agentProtection',
+      },
     ];
 
     const picked = await vscode.window.showQuickPick(items, {
@@ -124,6 +128,7 @@ export class StatusBarItem implements vscode.Disposable {
       syncToRemote: 'fileferry.syncToRemote',
       switchServer: 'fileferry.switchServer',
       openSettings: 'fileferry.openSettings',
+      agentProtection: 'fileferry.agentProtection',
       openProjectSettings: 'fileferry.openProjectSettings',
       showUploadHistory: 'fileferry.showUploadHistory',
     };

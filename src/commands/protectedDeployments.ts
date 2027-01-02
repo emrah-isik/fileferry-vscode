@@ -21,7 +21,7 @@ import { HookSecretManager } from '../storage/HookSecretManager';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
 import { createTransferService } from '../transferServiceFactory';
 import { canExec } from '../transferService';
-import { HookCommand } from '../models/ProjectConfig';
+import { HookCommand, ProjectServer } from '../models/ProjectConfig';
 import { localPreDeployHooks, runLocalHooksFirst, showCancelledAfterLocalHooks } from './localHooksFirst';
 
 export interface ProtectedDeploymentsDependencies {
@@ -159,6 +159,32 @@ export class ProtectedDeployments implements ActionApprovals {
         (progress, token) => work(message => progress.report({ message }), token)
       ),
     };
+  }
+
+  /**
+   * With protection off: whether the hooks differ from those of the last deploy
+   * to this server. False when none is known, and when the keychain fails.
+   */
+  async hooksChanged(serverId: string, hooks: ProjectServer['hooks']): Promise<boolean> {
+    try {
+      const last = (await this.dependencies.setting.record()).lastDeploys?.[serverId]?.hooks;
+      return last !== undefined && last !== digestOf(hooks ?? null);
+    } catch {
+      return false;
+    }
+  }
+
+  async rememberHooks(serverId: string, hooks: ProjectServer['hooks']): Promise<void> {
+    const digest = digestOf(hooks ?? null);
+    try {
+      if ((await this.dependencies.setting.record()).lastDeploys?.[serverId]?.hooks !== digest) {
+        await this.dependencies.setting.update(record => {
+          record.lastDeploys = { ...record.lastDeploys, [serverId]: { ...record.lastDeploys?.[serverId], hooks: digest } };
+        });
+      }
+    } catch {
+      // Only the mark in the next confirmation depends on it.
+    }
   }
 
   async runApproved<Result>(

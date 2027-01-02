@@ -111,6 +111,7 @@ export class CommandHarness {
   }
 
   stop(): void {
+    delete (vscode.window as unknown as Record<string, unknown>).tabGroups;
     this.connection.dispose();
     fs.rmSync(this.workspace, { recursive: true, force: true });
   }
@@ -164,7 +165,13 @@ export class CommandHarness {
   }
 
   /** Opens /www/a.php as the Remote Files panel does, and returns what the editor can do with it. */
-  async openRemote(): Promise<{ save(contents: string, reason?: vscode.TextDocumentSaveReason): Promise<void>; close(): void; filePath: string }> {
+  async openRemote(): Promise<{
+    save(contents: string, reason?: vscode.TextDocumentSaveReason): Promise<void>;
+    /** The document is gone, which VS Code says some time after its tab is closed. */
+    close(): void;
+    closeTab(): void;
+    filePath: string;
+  }> {
     const workspace = vscode.workspace as unknown as Record<string, jest.Mock>;
     const listeners: Record<string, (argument: unknown) => unknown> = {};
     for (const event of ['onWillSaveTextDocument', 'onDidSaveTextDocument', 'onDidCloseTextDocument']) {
@@ -173,6 +180,15 @@ export class CommandHarness {
         return { dispose: () => undefined };
       });
     }
+    let tabs: Array<{ input: { uri: vscode.Uri } }> = [];
+    let tabsChanged: () => void = () => undefined;
+    (vscode.window as unknown as Record<string, unknown>).tabGroups = {
+      get all() { return [{ tabs }]; },
+      onDidChangeTabs: (listener: () => void) => {
+        tabsChanged = listener;
+        return { dispose: () => undefined };
+      },
+    };
     const { registry, connection, configManager, output } = this;
     const { protection } = this.dependencies();
     new RemoteEditSaveListener({ registry, connection, configManager, output, protection }).register();
@@ -180,9 +196,18 @@ export class CommandHarness {
     workspace.openTextDocument.mockClear();
     await openRemoteFile(this.item('a.php').entry, connection, registry);
     const document = await workspace.openTextDocument.mock.results[0].value;
+    tabs = [{ input: { uri: document.uri } }];
+    const closeTab = (): void => {
+      tabs = [];
+      tabsChanged();
+    };
     return {
       filePath: document.uri.fsPath,
-      close: () => { listeners.onDidCloseTextDocument(document); },
+      closeTab,
+      close: () => {
+        closeTab();
+        listeners.onDidCloseTextDocument(document);
+      },
       save: async (contents, reason = vscode.TextDocumentSaveReason.Manual) => {
         fs.writeFileSync(document.uri.fsPath, contents);
         listeners.onWillSaveTextDocument({ document, reason });

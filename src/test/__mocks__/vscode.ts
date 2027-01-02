@@ -38,6 +38,7 @@ const vscode = {
     createWebviewPanel: jest.fn(),
     // Feature 20: the SSH terminal is an ExtensionTerminalOptions
     // ({ name, pty }) terminal; tests inspect the call and drive the pty.
+    onDidChangeWindowState: jest.fn().mockReturnValue({ dispose: jest.fn() }),
     createTerminal: jest.fn().mockImplementation(() => ({
       show: jest.fn(),
       dispose: jest.fn(),
@@ -113,6 +114,7 @@ const vscode = {
     })),
   },
   env: {
+    appName: 'Visual Studio Code',
     clipboard: {
       writeText: jest.fn().mockResolvedValue(undefined),
       readText: jest.fn().mockResolvedValue(''),

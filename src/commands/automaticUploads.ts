@@ -6,6 +6,7 @@ import {
 } from '../deployment/automaticUpload';
 import { ApprovalDialog } from '../deployment/deploymentApproval';
 import { CurrentServer } from '../deployment/deploymentRun';
+import { connectionLabel } from '../deployment/mutationGuard';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
 
 /** How an automatic upload may go ahead; null while it is paused. */
@@ -31,10 +32,12 @@ export class AutomaticUploads {
   constructor(private readonly dependencies: Dependencies) {}
 
   async permit(serverId: string): Promise<AutomaticUploadPermit | null> {
-    const rule = await this.rule(serverId);
-    if (rule === null) {
+    const current = await this.dependencies.readServer(serverId);
+    const rule = await this.rule(serverId, current);
+    if (current === null || rule === null) {
       return null;
     }
+    const destination = connectionLabel(current.target);
     const verdict = await this.dependencies.consents.verdict(rule);
     if (verdict.state === 'paused') {
       this.mentionOnce(rule, 'paused');
@@ -47,7 +50,7 @@ export class AutomaticUploads {
       }
       return (_remotePath, upload) => upload();
     }
-    return (remotePath, upload) => ApprovedAction.run({ uploads: [remotePath] }, upload);
+    return (remotePath, upload) => ApprovedAction.run({ uploads: [remotePath], destination }, upload);
   }
 
   /** Asks in the approval dialog. What is stored is exactly what was shown. */
@@ -81,8 +84,8 @@ export class AutomaticUploads {
     return config?.defaultServerId ? this.rule(config.defaultServerId) : null;
   }
 
-  private async rule(serverId: string): Promise<AutomaticUploadRule | null> {
-    const current = await this.dependencies.readServer(serverId);
+  private async rule(serverId: string, known?: CurrentServer | null): Promise<AutomaticUploadRule | null> {
+    const current = known ?? await this.dependencies.readServer(serverId);
     const match = await this.dependencies.configManager.getServerById(serverId);
     return current && match ? automaticUploadRule(current.config, match.name, current.server, current.destination) : null;
   }

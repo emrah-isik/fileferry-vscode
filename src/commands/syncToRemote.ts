@@ -241,6 +241,9 @@ async function runSyncForScope(
   server.hooks = await dependencies.configManager.getServerHooks(serverName);
 
   const confirmation = new UploadConfirmation(dependencies.context.globalState, dependencies.output);
+  if (await dependencies.protection?.hooksChanged(server.id, server.hooks)) {
+    confirmation.markHooksAsChanged();
+  }
   const hookSecrets = new HookSecretManager(dependencies.context, workspaceRoot);
   // Before the local files are read: a build decides what there is to sync.
   const localHooks = await runLocalHooksFirst({
@@ -361,6 +364,7 @@ async function runSyncForScope(
     showCancelledAfterLocalHooks(localHooks.ranCount);
     return;
   }
+  await dependencies.protection?.rememberHooks(server.id, server.hooks);
 
   const backupBeforeDelete = config.syncBackupBeforeDelete !== false; // default ON
   const backupBeforeOverwrite = !!config.backupBeforeOverwrite; // default OFF

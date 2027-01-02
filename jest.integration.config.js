@@ -9,5 +9,8 @@ module.exports = {
   testMatch: ['**/src/test/integration/**/*.integration.test.ts'],
   testPathIgnorePatterns: ['/node_modules/', '/.claude/worktrees/'],
   // Real network + connect/upload/stat round-trips need more than the 5s default.
-  testTimeout: 30000
+  testTimeout: 30000,
+  // All suites share the same servers: one counts the logins on the bastion, and
+  // the FTP fixture has eleven data ports. Side by side they disturb each other.
+  maxWorkers: 1
 };

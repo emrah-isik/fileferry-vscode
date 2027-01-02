@@ -37,7 +37,7 @@ interface ConflictCheckResult {
 }
 
 // True while some editor tab (plain, or either side of a diff) shows the file.
-function isShownInATab(uri: vscode.Uri): boolean {
+function isShownInATab(uri: Pick<vscode.Uri, 'fsPath'>): boolean {
   const tabGroups = vscode.window.tabGroups?.all ?? [];
   return tabGroups.some(tabGroup => tabGroup.tabs.some(tab => {
     const input = tab.input as { uri?: vscode.Uri; original?: vscode.Uri; modified?: vscode.Uri } | undefined;
@@ -95,8 +95,19 @@ export class RemoteEditSaveListener {
         void privateTempDirectory.remove(document.uri.fsPath);
       }
     });
+    // VS Code reports a document as closed some time after its tab is gone. A
+    // consent to save ends with the tab: what happens after that, the user no
+    // longer sees.
+    const tabSubscription = vscode.window.tabGroups?.onDidChangeTabs?.(() => {
+      for (const filePath of this.consents.keys()) {
+        if (!isShownInATab({ fsPath: filePath })) {
+          this.consents.delete(filePath);
+        }
+      }
+    });
     return {
       dispose: () => {
+        tabSubscription?.dispose();
         willSaveSubscription.dispose();
         saveSubscription.dispose();
         closeSubscription.dispose();

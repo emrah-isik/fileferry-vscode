@@ -42,6 +42,10 @@
   "contributes": {
     "commands": [
       {
+        "command": "fileferry.agentProtection",
+        "title": "FileFerry: Agent Protection"
+      },
+      {
         "command": "fileferry.uploadSelected",
         "title": "FileFerry: Upload"
       },
