@@ -23,6 +23,7 @@ For a quick overview, see the [README](../README.md).
 - [Deleting Remote Files](#deleting-remote-files)
 - [Upload History](#upload-history)
 - [Backup and Safety](#backup-and-safety)
+- [Agent Protection](#agent-protection)
 - [Project Settings](#project-settings)
 - [Path Mappings and Exclusions](#path-mappings-and-exclusions)
 - [Keyboard Shortcuts](#keyboard-shortcuts)
@@ -617,6 +618,63 @@ If you upload a single file that matches one, a Quick Pick asks whether to uploa
 
 ---
 
+## Agent Protection
+
+For workspaces where an AI agent works. An agent in your editor can run editor commands and edit files, and that is enough to start a deploy and to answer a normal upload question. With Agent Protection on, FileFerry asks in a dialog that no editor command was found to answer, and then does exactly what the dialog described.
+
+It is **off by default**. Without it, everything in this guide works as described elsewhere.
+
+### Turn it on and off
+
+Run **FileFerry: Agent Protection** from the Command Palette. It belongs to the workspace you have open, and a shield in the status bar shows that it is on. Turning it on needs no confirmation; turning it off asks in the dialog.
+
+The setting is stored in your OS keychain, not in `fileferry.json` or your editor settings, because an agent can edit those. Other windows of the same editor follow it. Another editor on the same folder has its own setting. If the stored state is missing or damaged, protection counts as on until you repair it with the same command.
+
+### What the dialog shows
+
+- **Where it goes:** protocol, user, host and port with `~/.ssh/config` aliases resolved, jump hosts, root path, and the workspace.
+- **What happens:** deletions first, then uploads, then the hook commands that run during the deploy. About ten files are listed, the rest is counted.
+- **What to look at twice:** files that are newer on the server, behind a link, outside the root path, from outside the workspace, or on an excluded path, and settings that changed since the last deploy.
+
+Names come from files that an agent may have written. Characters that hide or reorder text are shown as codes, for example `[U+202E]`, and long paths are shortened in the middle so that the file name stays visible.
+
+**Review files** is the first button, so Enter never deploys. It opens a page with every file and a **Diff** for each, which shows exactly the contents that would be deployed. **Continue** checks everything again and brings the question back. Nothing can be approved on that page.
+
+### What an approval covers
+
+One approval covers the exact file contents, the target paths, the deletions, the hook commands, the destination and the server's settings. It is used once and is good for ten minutes.
+
+Before the first change FileFerry checks all of it again. If a file, a setting or a file on the server is different, nothing is deployed and the message names the reason. Files are checked once more while they are sent: if one changes at that moment, the file on the server stays as it is, the deploy stops, and you are told what was uploaded until then.
+
+### What asks
+
+| Action | With Agent Protection on |
+| --- | --- |
+| Every upload command, Upload to Servers, Sync | The dialog, also where you chose *don't ask again* |
+| Local pre-deploy hooks | A question of their own, before they run. Then the deploy is worked out and asked about |
+| Remote Files: delete, rename, move, permissions, new file or folder, duplicate, upload here | One question per action, after you entered the name or value |
+| Saving an open remote file | The first save. After that it uploads until you close the file. Auto-save never asks and uploads nothing before that |
+| Upload on save, Watch | Once for the rule: what uploads, and where to. **Every changed file then uploads without asking, including changes written by AI agents and other tools.** When the rule changes, it pauses until you approve it again |
+| SSH terminal | Every time. FileFerry does not control what is typed in it |
+| Download to Workspace | Before it replaces a local file with other contents |
+| First login over plain FTP | Once per server and user, because the password travels unencrypted |
+
+Browsing, opening, comparing, testing a connection and dry runs do not ask.
+
+With several windows on the same workspace, one protected deploy runs at a time, and the same deploy waits for its approval in one window only. The windows tell each other through `.vscode/fileferry-deployments/`, which holds no names or paths, is git-ignored and is never uploaded.
+
+### What it does not do
+
+- **It does not contain an agent.** An agent that can use a shell can deploy without FileFerry, for example with `scp` and your SSH keys.
+- **Any program running under your user account can press the dialog's button,** also in the background. The dialog stops editor commands, tools and file edits, not programs on your computer. It is a reviewed path, not a lock.
+- **It does not stop reading.** An agent can still use FileFerry to browse and open files on the server.
+- **It does not see what happens on the server** between the last check and the upload, and remote hooks can change whatever they have access to. Some FTP servers report no exact dates, so changes there can be missed.
+- **A server that asks for a one-time code asks twice:** once to work out the deploy and once to carry it out.
+
+Without Agent Protection two things still tell you about changes from outside: a notice when the settings for upload on save or Watch were changed by something other than FileFerry, and a *CHANGED since the last deploy* mark where the upload question names hook commands.
+
+---
+
 ## Project Settings
 
 Open with `FileFerry: Project Settings` from the command palette, or click the FileFerry status bar item and choose **Project Settings**.
@@ -706,6 +764,7 @@ Customize via `Preferences -> Keyboard Shortcuts` and search for `fileferry`.
 | `FileFerry: Open SSH Terminal` | Open a shell on the active server in its root path, through its jump hosts (SFTP only) |
 | `FileFerry: Import from vscode-sftp (sftp.json)` | Import `.vscode/sftp.json` servers, mappings, and ignore patterns; passwords go to the OS keychain (additive, never edits `sftp.json`) |
 | `FileFerry: Reset Upload Confirmations` | Re-enable upload prompts |
+| `FileFerry: Agent Protection` | Turn Agent Protection on or off for this workspace |
 | `FileFerry: Test Connection` | Verify a server's credentials; with several servers it asks which one, default first (the Servers panel right-click tests the clicked server directly) |
 | `FileFerry: New File/Folder in Current Path…` | Create an entry at the path the panel currently shows |
 | `FileFerry: Upload Files/Folder to Current Path…` | Upload local files or a folder to the path the panel currently shows |
