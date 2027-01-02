@@ -21,7 +21,7 @@ function joinRemotePath(directory: string, name: string): string {
  * The transfer service must already be connected. Cancellation halts the walk.
  */
 export async function walkRemoteTree(
-  transfer: TransferService,
+  transfer: Pick<TransferService, 'listDirectoryDetailed'>,
   remoteRoot: string,
   token?: CancellationSignal,
   ignoredDirectoryNames: ReadonlySet<string> = new Set(),

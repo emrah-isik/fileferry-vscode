@@ -177,6 +177,19 @@ export async function uploadToServers(
     return;
   }
 
+  if (await dependencies.protection?.isOn()) {
+    await dependencies.protection!.deploy(
+      plans.length === 1 ? plans[0].serverName : `${plans.length} servers`,
+      plans.map(plan => ({
+        serverId: plan.server.id,
+        serverName: plan.serverName,
+        gather: async () => ({ uploads: plan.uploadItems, deletions: plan.deleteRemotePaths }),
+      })),
+      'multi-server'
+    );
+    return;
+  }
+
   // Multi-server has no per-file confirmation, so hooks would otherwise run
   // unseen. When any selected server has hooks, list them before deploying.
   const confirmation = new UploadConfirmation(dependencies.context.globalState, dependencies.output);

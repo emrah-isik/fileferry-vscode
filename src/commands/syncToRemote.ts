@@ -12,7 +12,7 @@ import { DryRunReporter } from '../services/DryRunReporter';
 import { UploadConfirmation } from '../uploadConfirmation';
 import { UploadHistoryService } from '../services/UploadHistoryService';
 import { summaryToHistoryEntries } from '../services/summaryToHistoryEntries';
-import { reconcile, LocalFileEntry, RemoteFileEntry } from '../services/SyncReconciler';
+import { reconcile, LocalFileEntry, RemoteFileEntry, SyncPlan } from '../services/SyncReconciler';
 import { walkLocalTree, walkRemoteTree } from '../services/SyncTreeWalker';
 import { uploadReplacesLinks } from '../services/remoteLinks';
 import {
@@ -22,6 +22,8 @@ import { ProjectConfig, ProjectServer } from '../models/ProjectConfig';
 import { CredentialManager } from '../storage/CredentialManager';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
 import { HookSecretManager } from '../storage/HookSecretManager';
+import type { CancellationSignal } from '../deployment/hostInterfaces';
+import type { GatheredChanges } from '../deployment/protectedDeployment';
 import type { ProtectedDeployments } from './protectedDeployments';
 
 interface Dependencies {
@@ -223,6 +225,17 @@ async function runSyncForScope(
     serverContext;
   const { localRoots, remoteRoots, label } = scope;
 
+  if (!config.dryRun && await dependencies.protection?.isOn()) {
+    // Asked once, also when everything is looked at again before the approval.
+    const extras: { deletion?: boolean } = {};
+    await dependencies.protection!.deploy(label, [{
+      serverId: server.id,
+      serverName,
+      gather: (connection, _current, token) => gatherForApproval(connection, dependencies, serverContext, scope, extras, token),
+    }], 'sync');
+    return;
+  }
+
   // Committed hooks for the confirmation and for execution — set on the server
   // passed to the orchestrator below.
   server.hooks = await dependencies.configManager.getServerHooks(serverName);
@@ -282,18 +295,7 @@ async function runSyncForScope(
     return;
   }
 
-  if (plan.skippedLinks.length > 0) {
-    dependencies.output.appendLine(
-      `FileFerry (sync): ${plan.skippedLinks.length} file(s) not uploaded, they are links on the server whose real file could not be checked:`
-    );
-    for (const item of plan.skippedLinks) {
-      dependencies.output.appendLine(`  - ${item.remotePath}`);
-    }
-    vscode.window.showWarningMessage(
-      `FileFerry: ${plan.skippedLinks.length} file(s) not uploaded: links on the server whose real file could not be checked. ` +
-      'They are listed in the FileFerry output.'
-    );
-  }
+  reportSkippedLinks(plan, dependencies.output);
 
   if (plan.toUpload.length === 0 && plan.remoteExtras.length === 0) {
     vscode.window.showInformationMessage(
@@ -305,22 +307,7 @@ async function runSyncForScope(
   // Delete-extras is an explicit, per-run choice — off by default (safety #1).
   let deleteExtras = false;
   if (plan.remoteExtras.length > 0) {
-    const extrasCount = plan.remoteExtras.length;
-    const items: DeleteChoiceItem[] = [
-      {
-        label: '$(cloud-upload) Upload only',
-        description: `leave ${extrasCount} remote-only file(s) untouched`,
-        deleteExtras: false,
-      },
-      {
-        label: '$(trash) Upload and delete remote extras',
-        description: `delete ${extrasCount} remote file(s) not present locally`,
-        deleteExtras: true,
-      },
-    ];
-    const choice = await vscode.window.showQuickPick(items, {
-      placeHolder: `Sync to "${label}": ${plan.toUpload.length} to upload, ${extrasCount} remote extra(s)`,
-    });
+    const choice = await askAboutExtras(plan, label);
     if (!choice) {
       showCancelledAfterLocalHooks(localHooks.ranCount);
       return; // cancelled the QuickPick
@@ -330,14 +317,7 @@ async function runSyncForScope(
 
   const deleteRemotePaths = deleteExtras ? plan.remoteExtras : [];
 
-  // Safety #5: a delete path must never fall outside a mapped remote root.
-  for (const remotePath of deleteRemotePaths) {
-    if (!isUnderAnyRoot(remotePath, remoteRoots)) {
-      throw new Error(
-        `FileFerry: refusing to delete "${remotePath}" — outside the mapped remote root.`
-      );
-    }
-  }
+  refuseDeletesOutside(deleteRemotePaths, remoteRoots);
 
   // Dry-run-first (safety #2): report the full plan, transfer nothing.
   if (config.dryRun) {
@@ -494,6 +474,107 @@ async function runSyncForScope(
   );
 }
 
+function reportSkippedLinks(plan: SyncPlan, output: vscode.OutputChannel): void {
+  if (plan.skippedLinks.length === 0) {
+    return;
+  }
+  output.appendLine(
+    `FileFerry (sync): ${plan.skippedLinks.length} file(s) not uploaded, they are links on the server whose real file could not be checked:`
+  );
+  for (const item of plan.skippedLinks) {
+    output.appendLine(`  - ${item.remotePath}`);
+  }
+  vscode.window.showWarningMessage(
+    `FileFerry: ${plan.skippedLinks.length} file(s) not uploaded: links on the server whose real file could not be checked. ` +
+    'They are listed in the FileFerry output.'
+  );
+}
+
+function askAboutExtras(plan: SyncPlan, label: string): Thenable<DeleteChoiceItem | undefined> {
+  const extrasCount = plan.remoteExtras.length;
+  const items: DeleteChoiceItem[] = [
+    {
+      label: '$(cloud-upload) Upload only',
+      description: `leave ${extrasCount} remote-only file(s) untouched`,
+      deleteExtras: false,
+    },
+    {
+      label: '$(trash) Upload and delete remote extras',
+      description: `delete ${extrasCount} remote file(s) not present locally`,
+      deleteExtras: true,
+    },
+  ];
+  return vscode.window.showQuickPick(items, {
+    placeHolder: `Sync to "${label}": ${plan.toUpload.length} to upload, ${extrasCount} remote extra(s)`,
+  });
+}
+
+// Safety #5: a delete path must never fall outside a mapped remote root.
+function refuseDeletesOutside(deleteRemotePaths: string[], remoteRoots: string[]): void {
+  for (const remotePath of deleteRemotePaths) {
+    if (!isUnderAnyRoot(remotePath, remoteRoots)) {
+      throw new Error(
+        `FileFerry: refusing to delete "${remotePath}" — outside the mapped remote root.`
+      );
+    }
+  }
+}
+
+/**
+ * What a sync would do, for the approval dialog (Agent Protection on). Unlike
+ * without protection, a folder that cannot be listed is an error and not an
+ * empty folder: what is approved must be what is there.
+ */
+async function gatherForApproval(
+  connection: TransferService,
+  dependencies: Dependencies,
+  { server, serverConfig, workspaceRoot, pathResolver }: SyncServerContext,
+  { localRoots, remoteRoots, label }: SyncScope,
+  extras: { deletion?: boolean },
+  token?: CancellationSignal
+): Promise<GatheredChanges | null> {
+  const localFiles = gatherLocalFilesUnder(pathResolver, workspaceRoot, serverConfig, localRoots);
+  const unreadable: string[] = [];
+  const strict: Pick<TransferService, 'listDirectoryDetailed' | 'statType' | 'stat'> = {
+    statType: remotePath => connection.statType(remotePath),
+    stat: remotePath => connection.stat(remotePath),
+    listDirectoryDetailed: async directory => {
+      try {
+        return await connection.listDirectoryDetailed(directory);
+      } catch (error: unknown) {
+        if ((await connection.inspectTargets([directory])).get(directory)?.kind !== 'missing') {
+          unreadable.push(`${directory} (${error instanceof Error ? error.message : String(error)})`);
+        }
+        throw error;
+      }
+    },
+  };
+  const remoteFiles = await walkRemoteRoots(
+    strict, server.type, remoteRoots, token, new Set(localFiles.map(file => file.remotePath))
+  );
+  if (token?.isCancellationRequested) {
+    return null;
+  }
+  if (unreadable.length > 0) {
+    throw new Error(`The server could not be compared, because these folders cannot be read: ${unreadable.join(', ')}`);
+  }
+  const plan = reconcile(localFiles, remoteFiles, {
+    timeOffsetMs: server.timeOffsetMs,
+    isRemotePathExcluded: makeIsRemotePathExcluded(pathResolver, workspaceRoot, serverConfig),
+  });
+  reportSkippedLinks(plan, dependencies.output);
+  if (plan.remoteExtras.length > 0 && extras.deletion === undefined) {
+    const choice = await askAboutExtras(plan, label);
+    if (!choice) {
+      return null;
+    }
+    extras.deletion = choice.deleteExtras;
+  }
+  const deletions = extras.deletion ? plan.remoteExtras : [];
+  refuseDeletesOutside(deletions, remoteRoots);
+  return { uploads: plan.toUpload, deletions };
+}
+
 /** Resolves the remote root directory for each mapping (the walk/delete bounds). */
 function mappedRemoteRoots(
   pathResolver: PathResolver,
@@ -568,10 +649,24 @@ async function gatherRemoteFiles(
     password: target.password,
     passphrase: target.passphrase,
   });
+  try {
+    return await walkRemoteRoots(transfer, target.type, remoteRoots, token, localRemotePaths);
+  } finally {
+    await transfer.disconnect();
+  }
+}
+
+async function walkRemoteRoots(
+  transfer: Pick<TransferService, 'listDirectoryDetailed' | 'statType' | 'stat'>,
+  serverType: ProjectServer['type'],
+  remoteRoots: string[],
+  token: CancellationSignal | undefined,
+  localRemotePaths: ReadonlySet<string>
+): Promise<RemoteFileEntry[]> {
   // The date of the file behind a link. Only for links that stand where a local
   // file would go, and not over FTP, whose listing dates the link itself.
   const linkDate = async (remotePath: string): Promise<number | null> => {
-    if (uploadReplacesLinks(target.type) || !localRemotePaths.has(remotePath)) {
+    if (uploadReplacesLinks(serverType) || !localRemotePaths.has(remotePath)) {
       return null;
     }
     try {
@@ -581,21 +676,17 @@ async function gatherRemoteFiles(
       return null;
     }
   };
-  try {
-    const entries: RemoteFileEntry[] = [];
-    const seen = new Set<string>();
-    for (const remoteRoot of remoteRoots) {
-      for (const entry of await walkRemoteTree(transfer, remoteRoot, token, SYNC_IGNORED_DIRECTORY_NAMES, linkDate)) {
-        if (!seen.has(entry.remotePath)) {
-          seen.add(entry.remotePath);
-          entries.push(entry);
-        }
+  const entries: RemoteFileEntry[] = [];
+  const seen = new Set<string>();
+  for (const remoteRoot of remoteRoots) {
+    for (const entry of await walkRemoteTree(transfer, remoteRoot, token, SYNC_IGNORED_DIRECTORY_NAMES, linkDate)) {
+      if (!seen.has(entry.remotePath)) {
+        seen.add(entry.remotePath);
+        entries.push(entry);
       }
     }
-    return entries;
-  } finally {
-    await transfer.disconnect();
   }
+  return entries;
 }
 
 /**

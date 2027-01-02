@@ -6,6 +6,7 @@ import { PlanError } from '../deployment/deploymentPlan';
 import {
   DeploymentClaims, DeploymentOutcome, deployWithApproval, ProtectedHost, ServerOutcome, ServerRequest,
 } from '../deployment/protectedDeployment';
+import { localCommandsText, visibleText } from '../deployment/approvalText';
 import { ProtectionSetting } from '../deployment/protectionSetting';
 import { toConnectTarget } from '../connectTarget';
 import { UploadHistoryEntry } from '../models/UploadHistoryEntry';
@@ -15,6 +16,9 @@ import { CredentialManager } from '../storage/CredentialManager';
 import { HookSecretManager } from '../storage/HookSecretManager';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
 import { createTransferService } from '../transferServiceFactory';
+import { canExec } from '../transferService';
+import { HookCommand } from '../models/ProjectConfig';
+import { localPreDeployHooks, runLocalHooksFirst, showCancelledAfterLocalHooks } from './localHooksFirst';
 
 export interface ProtectedDeploymentsDependencies {
   context: vscode.ExtensionContext;
@@ -49,8 +53,11 @@ export class ProtectedDeployments {
     }
     this.active = true;
     try {
-      const outcome = await deployWithApproval(label, requests, this.host());
-      await this.report(label, outcome, trigger);
+      if (await this.needsLocalCommands(requests)) {
+        await this.deployOneAfterAnother(requests, trigger, requests.length === 1 ? label : undefined);
+      } else {
+        await this.report(label, await deployWithApproval(label, requests, this.host()), trigger);
+      }
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
       vscode.window.showErrorMessage(error instanceof PlanError ? `FileFerry: ${message}` : `FileFerry: Nothing was deployed: ${message}`);
@@ -58,6 +65,75 @@ export class ProtectedDeployments {
       this.dependencies.review?.close();
       this.active = false;
     }
+  }
+
+  private async needsLocalCommands(requests: ServerRequest[]): Promise<boolean> {
+    if (!vscode.workspace.isTrusted) {
+      return false;
+    }
+    const servers = await Promise.all(requests.map(request => this.dependencies.configManager.getServerHooks(request.serverName)));
+    return servers.some(hooks => localPreDeployHooks(hooks).length > 0);
+  }
+
+  /**
+   * With a local pre-deploy hook every server gets its own commands, plan and
+   * approval: the next server's build may overwrite this one's.
+   */
+  private async deployOneAfterAnother(
+    requests: ServerRequest[], trigger: UploadHistoryEntry['trigger'], label?: string
+  ): Promise<void> {
+    for (const [index, request] of requests.entries()) {
+      const goneAhead = await this.deployAfterLocalCommands(label ?? request.serverName, request, trigger);
+      const remaining = requests.slice(index + 1).map(other => other.serverName);
+      if (!goneAhead && remaining.length > 0) {
+        const answer = await vscode.window.showWarningMessage(
+          `FileFerry: Nothing was deployed to "${visibleText(request.serverName)}". Go on with the other servers?`,
+          { modal: true, detail: `${remaining.map(visibleText).join(', ')}. You are asked about each one.` },
+          'Go On'
+        );
+        if (answer !== 'Go On') {
+          return;
+        }
+      }
+    }
+  }
+
+  /** False when nothing was deployed. */
+  private async deployAfterLocalCommands(
+    label: string, request: ServerRequest, trigger: UploadHistoryEntry['trigger']
+  ): Promise<boolean> {
+    const host = this.host();
+    const current = await this.readServer(request.serverId);
+    if (current === null) {
+      throw new Error(`"${request.serverName}" is no longer in the settings.`);
+    }
+    const localHooks = await runLocalHooksFirst({
+      hooks: current.server.hooks,
+      remoteHooksCanRun: canExec(createTransferService(current.server.type)),
+      workspaceRoot: host.workspaceRoot,
+      dryRun: false,
+      isTrusted: host.isTrusted,
+      label,
+      confirmation: { confirmLocalHooks: hooks => this.askAboutLocalCommands(request.serverName, host.workspaceRoot, hooks) },
+      output: this.dependencies.output,
+      secrets: host.hookSecrets,
+    });
+    if (!localHooks.proceed) {
+      return false;
+    }
+    const outcome = await deployWithApproval(label, [request], { ...host, output: localHooks.output });
+    if (outcome.state === 'cancelled') {
+      showCancelledAfterLocalHooks(localHooks.ranCount);
+    }
+    await this.report(label, outcome, trigger);
+    return outcome.state === 'finished' || outcome.state === 'nothing-to-do';
+  }
+
+  private async askAboutLocalCommands(serverName: string, workspaceRoot: string, hooks: HookCommand[]): Promise<boolean> {
+    const { output, dialog } = this.dependencies;
+    output.appendLine(`FileFerry: commands that run on this computer before the deploy to "${visibleText(serverName)}":`);
+    hooks.forEach(hook => output.appendLine(`  ${visibleText(hook.command)}`));
+    return await dialog.ask(localCommandsText(serverName, workspaceRoot, hooks), ['Do Not Run', 'Run']) === 'Run';
   }
 
   private host(): ProtectedHost {

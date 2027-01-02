@@ -2,6 +2,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { uploadSelected } from '../../../commands/uploadSelected';
+import { uploadToServers } from '../../../commands/uploadToServers';
+import { syncToRemote } from '../../../commands/syncToRemote';
 import { CommandHarness } from '../../helpers/commandHarness';
 import { SharedClaims } from '../../../deployment/sharedClaims';
 
@@ -131,6 +133,162 @@ describe('questions per action, protection on', () => {
       harness.local('a.php');
       await harness.upload('a.php');
       expectAsked([], []);
+    });
+  });
+
+  describe('local pre-deploy hooks', () => {
+    const command = `node -e "require('fs').writeFileSync('built.php','built')"`;
+    const RUN = 'modal: Run';
+
+    it('ask first, run, and what they built is what is approved', async () => {
+      harness.configure({ hooks: { preDeploy: [{ command, location: 'local' }], ...REMOTE_HOOK } });
+      harness.local('built.php', 'old');
+      await harness.upload('built.php');
+      expectAsked([RUN, DEPLOY], ['upload /www/built.php', 'exec reload']);
+      expect(harness.server.nodes.get('/www/built.php')!.contents).toBe('built');
+      expect(harness.modals[0]).toMatch(/^FileFerry: run 1 command on this computer\?/);
+      expect(harness.modals[0].replace(/\n {2}/g, '')).toContain(command);
+    });
+
+    it('run nothing when declined, and the first button does not run them', async () => {
+      harness.configure({ hooks: { preDeploy: [{ command, location: 'local' }] } });
+      harness.local('a.php');
+      harness.modalAnswer = buttons => buttons[0];
+      await harness.upload('a.php');
+      expectAsked(['modal: Do Not Run'], []);
+      expect(fs.existsSync(path.join(harness.workspace, 'built.php'))).toBe(false);
+    });
+
+    it('have run when the deploy is cancelled afterwards, and the message says so', async () => {
+      harness.configure({ hooks: { preDeploy: [{ command, location: 'local' }] } });
+      harness.local('a.php');
+      harness.modalAnswer = buttons => (buttons.includes('Run') ? 'Run' : undefined);
+      await harness.upload('a.php');
+      expect(harness.server.changes).toEqual([]);
+      expect(harness.messages).toEqual(['FileFerry: Cancelled. The local command has run, nothing was deployed.']);
+    });
+
+    it('that are too long to show say so', async () => {
+      harness.configure({ hooks: { preDeploy: [{ command: `echo ${'x'.repeat(2000)}`, location: 'local' }] } });
+      harness.local('a.php');
+      harness.modalAnswer = () => undefined;
+      await harness.upload('a.php');
+      expect(harness.modals[0]).toContain('CUT OFF HERE');
+      expect(harness.lines.join('\n')).toContain('x'.repeat(2000));
+    });
+  });
+
+  describe('sync', () => {
+    const chooseDelete = (): void => {
+      harness.pickAnswer = items => items.find(item => item.label.includes('delete')) ?? items[0];
+    };
+
+    it('asks once', async () => {
+      harness.local('a.php');
+      await syncToRemote(harness.dependencies());
+      expectAsked([DEPLOY], ['upload /www/a.php']);
+    });
+
+    it('keeps the choice about extras and puts the deletions first', async () => {
+      harness.local('a.php');
+      harness.server.add('/www/extra.php');
+      chooseDelete();
+      await syncToRemote(harness.dependencies());
+      expectAsked(['pick: $(trash) Upload and delete remote extras', DEPLOY], ['delete /www/extra.php', 'upload /www/a.php']);
+      expect(harness.modals[0]).toContain('DELETE /www/extra.php\nUPLOAD /www/a.php');
+    });
+
+    it('does not ask about extras again after a review', async () => {
+      harness.local('a.php');
+      harness.server.add('/www/extra.php');
+      chooseDelete();
+      harness.review = { show: async () => 'continue', reveal: jest.fn(), close: jest.fn() };
+      harness.modalAnswer = buttons => (harness.modals.length === 0 ? buttons[0] : buttons[1]);
+      await syncToRemote(harness.dependencies());
+      expectAsked(
+        ['pick: $(trash) Upload and delete remote extras', 'modal: Review files', DEPLOY], ['delete /www/extra.php', 'upload /www/a.php']
+      );
+    });
+
+    it('takes a folder it cannot list for an error, not for an empty one', async () => {
+      harness.local('sub/a.php');
+      harness.server.add('/www/sub/a.php', 'newer', Date.now() + 60_000);
+      const connection = harness.server.connection.bind(harness.server);
+      jest.spyOn(harness.server, 'connection').mockImplementation(() => {
+        const made = connection();
+        const list = made.listDirectoryDetailed;
+        return Object.assign(made, {
+          listDirectoryDetailed: async (directory: string) => {
+            if (directory === '/www/sub') {
+              throw new Error('Permission denied');
+            }
+            return list(directory);
+          },
+        });
+      });
+      await syncToRemote(harness.dependencies());
+      expect(harness.asked).toEqual([]);
+      expect(harness.messages[0]).toContain('/www/sub (Permission denied)');
+      expect(harness.server.changes).toEqual([]);
+    });
+
+    it('works for a root folder that does not exist yet', async () => {
+      harness.server.nodes.delete('/www');
+      harness.local('a.php');
+      await syncToRemote(harness.dependencies());
+      expectAsked([DEPLOY], ['upload /www/a.php']);
+    });
+  });
+
+  describe('upload to servers', () => {
+    const toServers = () => uploadToServers(
+      { resourceUri: vscode.Uri.file(path.join(harness.workspace, 'a.php')) }, undefined, harness.dependencies()
+    );
+
+    it('lists all servers in one question', async () => {
+      harness.local('a.php');
+      await toServers();
+      expectAsked(['pick several', DEPLOY], ['upload /staging/a.php', 'upload /www/a.php']);
+      expect(harness.modals[0]).toContain('FileFerry: deploy to 2 servers?');
+      expect(harness.modals[0]).toMatch(/Production\n[^]*Staging\n/);
+    });
+
+    it('takes one server after another when one has a local hook', async () => {
+      harness.configure({ hooks: { preDeploy: [{ command: 'exit 0', location: 'local' }] } });
+      harness.local('a.php');
+      await toServers();
+      expectAsked(['pick several', 'modal: Run', DEPLOY, 'modal: Run', DEPLOY], ['upload /staging/a.php', 'upload /www/a.php']);
+      expect(harness.server.changes).toEqual(['upload /www/a.php', 'upload /staging/a.php']);
+    });
+
+    it('asks whether to go on after one was cancelled', async () => {
+      harness.configure({ hooks: { preDeploy: [{ command: 'exit 0', location: 'local' }] } });
+      harness.local('a.php');
+      harness.modalAnswer = buttons => (harness.modals.length === 0 ? buttons[0] : buttons[buttons.length - 1]);
+      await toServers();
+      expectAsked(['pick several', 'modal: Do Not Run', 'modal: Go On', 'modal: Run', DEPLOY], ['upload /staging/a.php']);
+    });
+
+    it('one server that fails does not hide the other', async () => {
+      harness.local('a.php');
+      const connection = harness.server.connection.bind(harness.server);
+      jest.spyOn(harness.server, 'connection').mockImplementation(() => {
+        const made = connection();
+        const upload = made.uploadFile;
+        return Object.assign(made, {
+          uploadFile: async (from: string, to: string, options?: object) => {
+            if (to.startsWith('/staging')) {
+              throw new Error('disk full');
+            }
+            return upload(from, to, options);
+          },
+        });
+      });
+      await toServers();
+      expect(harness.server.changes).toEqual(['upload /www/a.php']);
+      expect(harness.messages.sort()).toEqual([
+        'FileFerry: "Production": 1 file(s) uploaded.', 'FileFerry: "Staging": 1 file(s) failed. Done: nothing was changed.',
+      ]);
     });
   });
 
