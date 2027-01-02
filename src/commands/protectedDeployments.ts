@@ -219,7 +219,7 @@ export class ProtectedDeployments implements ActionApprovals {
     }
   }
 
-  private async readServer(serverId: string): Promise<CurrentServer | null> {
+  async readServer(serverId: string): Promise<CurrentServer | null> {
     const { configManager, credentialManager } = this.dependencies;
     const config = await configManager.getConfig();
     const match = await configManager.getServerById(serverId);

@@ -12,15 +12,17 @@ import { CredentialManager } from '../storage/CredentialManager';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
 import { ProjectConfig } from '../models/ProjectConfig';
 import { toConnectTarget } from '../connectTarget';
+import type { AutomaticUploads } from '../commands/automaticUploads';
 
 interface Dependencies {
   credentialManager: CredentialManager;
   configManager: ProjectConfigManager;
+  automaticUploads?: Pick<AutomaticUploads, 'permit'>;
 }
 
 export type AutoUploadTrigger = 'save' | 'watch';
 
-export type AutoUploadSkipReason = 'no-server' | 'gitignored' | 'excluded' | 'remote-newer' | 'remote-link';
+export type AutoUploadSkipReason = 'no-server' | 'gitignored' | 'excluded' | 'remote-newer' | 'remote-link' | 'not-approved';
 
 export type AutoUploadOutcome =
   | { status: 'skipped'; reason: AutoUploadSkipReason; fileName: string }
@@ -78,6 +80,14 @@ export async function autoUploadFile(
   }
 
   try {
+    // Agent Protection: null while the rule is not approved. Before anything
+    // connects: a changed rule may point to another server.
+    const permit = dependencies.automaticUploads
+      ? await dependencies.automaticUploads.permit(server.id)
+      : (_remotePath: string, upload: () => Promise<UploadSummaryV2>) => upload();
+    if (permit === null) {
+      return { status: 'skipped', reason: 'not-approved', fileName };
+    }
     const target = toConnectTarget(await dependencies.credentialManager.getWithSecret(server.credentialId), server.type);
 
     // File date guard — skip if the remote is newer. Non-blocking on errors,
@@ -120,9 +130,9 @@ export async function autoUploadFile(
     // server. Passing no hook context — like the null server — keeps this path
     // hook-free; only deliberate deploys (uploadSelected / uploadToServers / sync)
     // supply a hook context.
-    const summary = await orchestrator.upload(
+    const summary = await permit(resolved.remotePath, () => orchestrator.upload(
       [resolved], target, null, [], undefined, undefined, { interactive: false }
-    );
+    ));
 
     const historyMaxEntries = config.historyMaxEntries ?? 10000;
     if (historyMaxEntries > 0) {

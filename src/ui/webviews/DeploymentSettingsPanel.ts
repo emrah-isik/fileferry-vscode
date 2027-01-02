@@ -14,6 +14,7 @@ import { validateProjectServer, validateMappings, normalizeMappings } from '../.
 import { TimeOffsetDetector } from '../../services/TimeOffsetDetector';
 import { detectSecret, findSecretLiteral } from '../../utils/detectSecret';
 import { HookSecretManager } from '../../storage/HookSecretManager';
+import type { FollowPanelChange } from '../../commands/automaticUploads';
 
 interface Dependencies {
   credentialManager: CredentialManager;
@@ -22,6 +23,8 @@ interface Dependencies {
   // Keychain-backed ${secret:NAME} store for hook commands (#27b). Absent when
   // no workspace folder is open — the secrets UI then reports an error.
   hookSecretManager?: HookSecretManager;
+  /** Agent Protection: the automatic-upload consent moves along with a change made here. */
+  followPanelChange?: FollowPanelChange;
 }
 
 // Messages posted from the webview. `command` selects the handler; the remaining
@@ -47,6 +50,10 @@ interface DeploymentSettingsMessage {
   // user confirms; echoed back untouched, the webview owns its meaning.
   next?: unknown;
 }
+
+// Messages that only a click in this panel can send and that may change what
+// uploads automatically. None of them waits for anything else.
+const CHANGES_AUTOMATIC_UPLOAD: ReadonlySet<string> = new Set(['saveServer', 'setDefaultServer', 'saveMapping', 'deleteMapping']);
 
 export class DeploymentSettingsPanel {
   private static currentPanel: DeploymentSettingsPanel | undefined;
@@ -122,7 +129,8 @@ export class DeploymentSettingsPanel {
   private async handleMessage(msg: DeploymentSettingsMessage): Promise<void> {
     this.handlingOwnMessage = true;
     try {
-      await this.dispatchMessage(msg);
+      const follow = CHANGES_AUTOMATIC_UPLOAD.has(msg.command) ? this.dependencies.followPanelChange : undefined;
+      await (follow ? follow(() => this.dispatchMessage(msg)) : this.dispatchMessage(msg));
     } catch (error: unknown) {
       // Nothing above handles it: a refused save must not pass in silence.
       vscode.window.showErrorMessage(`FileFerry: ${error instanceof Error ? error.message : String(error)}`);

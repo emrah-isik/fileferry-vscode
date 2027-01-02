@@ -4,11 +4,13 @@ import * as fs from 'fs';
 import { CredentialManager } from '../storage/CredentialManager';
 import { ProjectConfigManager } from '../storage/ProjectConfigManager';
 import { autoUploadFile } from './autoUpload';
+import type { AutomaticUploads } from '../commands/automaticUploads';
 import { showVerificationRequiredWarning } from '../ui/verificationRequiredWarning';
 
 interface Dependencies {
   credentialManager: CredentialManager;
   configManager: ProjectConfigManager;
+  automaticUploads?: AutomaticUploads;
   output: vscode.OutputChannel;
 }
 
