@@ -234,6 +234,10 @@ async function runSyncForScope(
       async (progress, token) => {
         progress.report({ message: 'Walking remote tree...' });
         const remoteFiles = await gatherRemoteFiles(target, remoteRoots, token);
+        if (token.isCancellationRequested) {
+          // The walk stopped early: files missing from the list are not new.
+          return null;
+        }
         return reconcile(localFiles, remoteFiles, {
           timeOffsetMs: server.timeOffsetMs,
           isRemotePathExcluded: makeIsRemotePathExcluded(pathResolver, workspaceRoot, serverConfig),
@@ -242,6 +246,11 @@ async function runSyncForScope(
     );
   } catch (err: unknown) {
     vscode.window.showErrorMessage(`FileFerry: Sync failed: ${(err as Error).message}`);
+    return;
+  }
+
+  if (plan === null) {
+    vscode.window.showInformationMessage('FileFerry: Sync cancelled. Nothing was uploaded or deleted.');
     return;
   }
 

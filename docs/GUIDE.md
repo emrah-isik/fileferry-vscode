@@ -292,6 +292,8 @@ Run **FileFerry: Sync to Remote** (Command Palette or the status-bar menu). File
 - **skips** files the remote already holds at the same age or newer,
 - optionally **deletes remote extras**: files that exist on the server but no longer exist locally.
 
+Cancelling while FileFerry is comparing stops the sync: nothing is uploaded or deleted.
+
 ### Sync Folder to Remote
 
 Right-click one or more folders in the Explorer and choose **FileFerry: Sync Folder to Remote** to run the same mirror scoped to just those subtrees. Deletes (if enabled) are restricted to the folders you picked.
